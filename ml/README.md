@@ -1,159 +1,321 @@
-# ML module (land-cover screening)
+# CarbonScope ML module
 
-Owner: ML member of the team.
+Preliminary, pre-eligibility screening of an afforestation or reforestation parcel in Karnataka under BEE methodology BM FR05.002. Owner: ML member of the team.
 
-This module turns a land parcel (GeoJSON polygon) into:
+The module takes a parcel as GeoJSON and returns one result that combines:
 
-1. **Land-cover classes** (for example tree cover, water, cropland) from a Random Forest model.
-2. **Vegetation and water trends** from NDVI and NDWI time series.
+- land-cover shares from a Random Forest model trained on satellite data,
+- vegetation (NDVI) and water (NDWI) trends,
+- methodology checks taken from the BM FR05.002 text,
+- documents still missing,
+- a green / orange / red preliminary traffic light and score,
+- labelled feedback text, limitations and disclaimers.
+
+**This is not an eligibility decision and not a carbon-credit approval.** A green result only means the parcel passed the automated satellite screen.
+
+## Public interface
 
 The backend calls one function:
 
 ```python
-from carbonscope_ml import screen_parcel
+from carbonscope_ml import screen_land
 
-result = screen_parcel(geojson, year=2024, n_points=200)
+result = screen_land(geojson, year=2024, n_points=200)
 ```
 
-## Folder layout
-
-| Folder | Purpose |
-|---|---|
-| `carbonscope_ml/geojson.py` | Parcel GeoJSON validation (shape, closed ring, Karnataka bounds, area limits) |
-| `carbonscope_ml/screening.py` | `screen_parcel()`: the service the backend calls, and its response shape |
-| `carbonscope_ml/landcover/` | Sentinel-2 data, NDVI/NDWI features, Random Forest train/predict, evaluation, training pipeline |
-| `carbonscope_ml/rules/` | Owned by another member: CCTS validity checks |
-| `carbonscope_ml/description/` | Owned by another member: feedback text |
-| `carbonscope_ml/scoring/` | Per-area green/orange/red scores for the map |
-| `notebooks/` | Personal experiments (not used by the app) |
-| `data/` | gitignored. Downloaded or exported samples |
-| `models/` | gitignored. Trained model files (`.joblib`) |
-
-## Data sources
-
-- Sentinel-2 surface reflectance and ESA WorldCover, accessed through Google Earth Engine (Community tier, non-commercial).
-- ESA WorldCover is used as **weak labels** for training. About 200 points are checked manually for evaluation.
-
-## Setup
-
-```bash
-cd ml
-python -m venv .venv
-source .venv/bin/activate     # Windows: .venv\Scripts\activate
-pip install -r requirements.txt
-```
-
-Earth Engine needs a one-time login: `earthengine authenticate`.
-
-## Service contract for the backend
-
-The backend route (for example `POST /screen`) should:
-
-1. Read the JSON body and pass the parcel to `screen_parcel`. Use `year` and `n_points` only if the request includes them; otherwise use the defaults.
-2. Return the dict as JSON with HTTP 200.
-3. Map exceptions to HTTP status codes:
-
-| Exception (from `carbonscope_ml`) | HTTP status | Client message |
+| Argument | Default | Meaning |
 |---|---|---|
-| `ParcelValidationError` | 400 | Use `error.errors` (a list of messages) |
-| `ModelNotAvailableError` | 503 | "The land-cover model is not available on the server." |
-| `MLServiceError` | 502 | Use the message as-is. The real error is in the server log. |
+| `geojson` | required | A GeoJSON Feature or Polygon (see "Input") |
+| `year` | 2024 | Calendar year of satellite data, 2017 to 2025 |
+| `n_points` | 200 | Random sample points in the parcel, 20 to 1000 |
+| `model_path` | `ml/models/landcover_rf.joblib` | Trained model bundle |
 
-### Request
+`screen_parcel` is the earlier name and is kept as an alias.
+
+It raises these errors (all importable from `carbonscope_ml`):
+
+| Exception | Meaning | HTTP status for the backend |
+|---|---|---|
+| `ParcelValidationError` | Bad GeoJSON, year or point count. `error.errors` lists each problem | 400 |
+| `ModelNotAvailableError` | The model file does not exist. Train it first | 503 |
+| `ModelFormatError` | The model file is damaged or not a CarbonScope bundle. Retrain | 503 |
+| `FeatureMismatchError` | The model was trained with different features. Retrain | 503 |
+| `MLServiceError` | Earth Engine or model inference failed. The message is safe to show | 502 |
+
+Earth Engine details are written to the server log and never returned to the client.
+
+## Input
 
 ```json
 {
-  "parcel": {
-    "type": "Feature",
-    "properties": {},
-    "geometry": {
-      "type": "Polygon",
-      "coordinates": [[[75.60, 13.30], [75.61, 13.30], [75.61, 13.31], [75.60, 13.31], [75.60, 13.30]]]
-    }
-  },
-  "year": 2024,
-  "n_points": 200
+  "type": "Feature",
+  "properties": {},
+  "geometry": {
+    "type": "Polygon",
+    "coordinates": [[[75.60, 13.30], [75.61, 13.30], [75.61, 13.31], [75.60, 13.31], [75.60, 13.30]]]
+  }
 }
 ```
 
 Rules checked before any satellite call:
 
-- A Feature with a Polygon geometry, or a bare Polygon.
-- One outer ring only (no holes). MultiPolygon is not supported yet.
-- The ring is closed (first and last positions are equal) and has at least 3 corners.
-- Positions are `[longitude, latitude]` numbers inside the Karnataka bounding box (about 74.0 to 78.6 E, 11.5 to 18.5 N). This also catches swapped coordinates.
+- A Feature with a Polygon geometry, or a bare Polygon. MultiPolygon is not supported yet.
+- One outer ring only. Holes are rejected.
+- The ring is closed (first and last position equal) and has at least 3 corners.
+- Positions are `[longitude, latitude]` numbers.
+- Every position is inside the Karnataka bounding box (about 74.0 to 78.6 E, 11.5 to 18.5 N). Swapped `[latitude, longitude]` input fails this check.
 - Area between 0.01 and 50 km².
-- `year` is an integer from 2017 to 2025. `n_points` is an integer from 20 to 1000.
 
-The bounding box, area limits and year range are constants in `geojson.py` and `screening.py`. Confirm them with the team.
+Self-intersecting rings are not checked yet.
 
-### Response (status "ok")
+## Output
 
 ```json
 {
   "status": "ok",
-  "service_version": "0.1.0",
-  "parcel": {"area_km2": 1.2, "bbox": [75.6, 13.3, 75.61, 13.31]},
+  "service_version": "0.2.0",
+  "parcel": {"area_km2": 1.2, "bbox": [75.6, 13.3, 75.61, 13.31], "geometry": {"type": "Polygon", "coordinates": [[...]]}},
+  "data_quality": {
+    "points_requested": 200, "points_sampled": 200, "points_used": 190,
+    "coverage": 0.95, "year": 2024, "satellite_collection": "COPERNICUS/S2_SR_HARMONIZED"
+  },
   "landcover": {
-    "fractions": {"tree_cover": 0.62, "cropland": 0.2, "permanent_water": 0.18},
-    "points_used": 190,
-    "points_requested": 200,
+    "fractions": {"tree_cover": 0.62, "cropland": 0.20, "permanent_water": 0.18},
+    "points_used": 190, "points_requested": 200,
     "source": "Random Forest trained on ESA WorldCover (weak labels)"
   },
-  "trends": {"ndvi": "increasing", "ndwi": "stable"},
-  "screening": {
-    "flags": [
-      {"code": "water_or_wetland_present", "detail": "18% of sampled points are water, wetland or mangrove"},
-      {"code": "existing_tree_cover", "detail": "62% of sampled points are tree cover"}
-    ],
-    "traffic_light": null,
-    "traffic_light_note": "Not assigned by the ML module; set by the CCTS rules step.",
-    "notes": []
+  "trends": {
+    "ndvi": "increasing", "ndwi": "stable",
+    "ndvi_slope_per_year": 0.02, "ndwi_slope_per_year": 0.0,
+    "ndvi_mean": 0.55, "ndwi_mean": -0.3
   },
-  "limitations": [
-    "Satellite observations cannot establish complete historical eligibility of the parcel.",
-    "Historical land-use evidence may be required before the project can proceed.",
-    "This is a pre-eligibility screening, not a validation, verification or certification."
-  ],
-  "meta": {"year": 2024, "n_points": 200}
+  "rules": {
+    "overall": "review",
+    "passes_implemented_checks": false,
+    "passed_checks": ["scope.karnataka"],
+    "failed_checks": [],
+    "review_checks": ["methodology.not_wetland", "screening.existing_tree_cover"],
+    "unresolved_checks": ["methodology.soil_disturbance", "methodology.tools", "methodology.additionality", "team.historical_evidence"],
+    "checks": [{"id": "...", "title": "...", "kind": "...", "status": "pass|fail|review|unresolved", "explanation": "...", "basis": "...", "reference": "...", "evidence": {}}],
+    "missing_requirements": [{"id": "doc.additionality", "description": "...", "reference": "...", "source": "methodology"}],
+    "methodology_references": ["BM FR05.002 para 6 ...", "..."],
+    "limitations": ["..."]
+  },
+  "scoring": {
+    "traffic_light": "orange", "label": "...", "score": 60, "summary": "...",
+    "reasons": [{"check_id": "...", "status": "review", "text": "..."}],
+    "basis": "Provisional rules ...", "provisional": true,
+    "green_means": "Passed the automated satellite screen only. Not eligibility and not credit issuance."
+  },
+  "traffic_light": "orange",
+  "screening": {"flags": [{"code": "existing_tree_cover", "detail": "62% of sampled points are tree cover"}], "notes": []},
+  "limitations": ["..."],
+  "disclaimers": ["..."],
+  "feedback": {"summary": "...", "sections": [{"heading": "...", "basis": "...", "lines": ["..."]}], "text": "..."},
+  "meta": {"year": 2024, "n_points": 200, "model": {"trained_at": "...", "classes": ["..."]}}
 }
 ```
 
 Other values of `status`:
 
-- `"no_satellite_data"`: no sample point had usable satellite data. `fractions` is empty and the trends are `"insufficient_data"`.
+- `"no_satellite_data"`: no sample point had usable data. `landcover.fractions` is empty, the trends are `"insufficient_data"`, and the traffic light is orange.
 
-Trend values are `"increasing"`, `"stable"`, `"decreasing"` or `"insufficient_data"`.
+Trend values: `"increasing"`, `"stable"`, `"decreasing"`, `"insufficient_data"`.
+Rule statuses: `pass`, `fail`, `review` (a person must look), `unresolved` (cannot be checked from satellite data or the documents here).
 
-Flags are provisional, and the thresholds are constants in `screening.py` (water 5%, tree cover 30%). `traffic_light` stays `null` until the CCTS rules module sets it. This module does not assign green, orange or red.
+### How to read the traffic light
 
-## Train the model
+| Light | When it is given | What it means |
+|---|---|---|
+| Red | An implemented check fails. Only the wetland indicator can fail | The parcel does not meet the screen's wetland check. A person should review it |
+| Orange | Any check needs review, data coverage is too low, or the score is below the green minimum | More information or review is needed. This is not a rejection |
+| Green | No check needs review, data coverage is adequate, and the score is at or above the green minimum | Passed the automated satellite screen only. The missing documents are still required |
 
-Put your study area in a GeoJSON file (`area.geojson`) and your hand-checked points in a CSV with columns `lon,lat,label`, where `label` is one of the WorldCover names (for example `tree_cover`, `cropland`, `permanent_water`). Then run from `ml/`:
+Green never means eligible or certain to receive credits. The result always includes the limitations and disclaimers.
+
+## Module layout
+
+| Path | Responsibility |
+|---|---|
+| `carbonscope_ml/__init__.py` | Public exports |
+| `carbonscope_ml/screening.py` | `screen_land()`: runs all steps below in order and assembles the result |
+| `carbonscope_ml/geojson.py` | Parcel validation, area, bounding box |
+| `carbonscope_ml/errors.py` | Exception types |
+| `carbonscope_ml/config.py` | Every threshold and data-source setting, with `TEAM CONFIRM` markers |
+| `carbonscope_ml/landcover/` | Earth Engine access, features, training, evaluation, saving/loading, prediction |
+| `carbonscope_ml/rules/` | Methodology checks (`checks.py`), verified clause references (`references.py`) |
+| `carbonscope_ml/scoring/` | Traffic light and score from the rule results |
+| `carbonscope_ml/description/` | Deterministic feedback text with a basis label per section |
+| `tests/` | Offline tests and one live Earth Engine test file |
+
+### Land-cover submodules
+
+| File | What it does |
+|---|---|
+| `sentinel.py` | The only Earth Engine code. Random points, Sentinel-2 monthly NDVI/NDWI with cloud masking, WorldCover labels |
+| `features.py` | NDVI, NDWI, monthly summaries, trend slope, `build_feature_matrix()` (used by training and inference) |
+| `train.py` | Training-data validation and Random Forest training |
+| `evaluate.py` | Accuracy, Macro-F1, and per-class precision, recall and F1 |
+| `predict.py` | Save and load the model bundle, feature-order check, prediction |
+| `pipeline.py` | End-to-end training command with a report |
+| `classes.py` | WorldCover code to class name mapping |
+
+### Satellite data (`sentinel.py`)
+
+- Collection: `COPERNICUS/S2_SR_HARMONIZED`, calendar year, scenes under 20% cloud.
+- Cloud mask: SCL classes 0, 1, 3, 8, 9 and 10 (no data, saturated, cloud shadow, cloud, cirrus) are removed.
+- Offset: `BOA_ADD_OFFSET` is added before dividing by 10000, so NDVI and NDWI use the correct reflectance.
+- Composite: one median per calendar month. A month with no usable scene is fully masked, so it returns NaN instead of failing the request.
+- Indices: NDVI = (B8 − B4)/(B8 + B4); NDWI = (B3 − B8)/(B3 + B8). Scale 10 m.
+- Labels: `ESA/WorldCover/v200` band `Map`. This is a 2021 map used with later satellite years. The training report records this.
+
+## Features
+
+For each sample point there are 8 features, always in this order:
+
+`ndvi_mean, ndvi_min, ndvi_max, ndvi_slope, ndwi_mean, ndwi_min, ndwi_max, ndwi_slope`
+
+Mean, min and max come from the 12 monthly values. The slope is a straight-line fit, in change per year. Missing months are skipped. A point with no data at all gives NaN features and is not used.
+
+## Earth Engine setup
+
+Run once on the machine that runs the module:
+
+```bash
+pip install -r requirements.txt
+earthengine authenticate
+earthengine set_project <your-project-id>
+```
+
+The project can also be set with the environment variable `EE_PROJECT`. If Earth Engine cannot start, the error says what to run. Nothing is retried silently.
+
+Earth Engine Community tier is for non-commercial use only.
+
+## Training
+
+Training uses random points in a study area and ESA WorldCover as the labels (weak labels). Hand-checked points are optional and are used only for evaluation.
+
+1. Save the study area as GeoJSON, for example `area.geojson`. It can be larger than one parcel.
+2. Optional: create `data/checked_points.csv` with the columns `lon,lat,label`. `label` must be one of the WorldCover class names: `tree_cover`, `shrubland`, `grassland`, `cropland`, `built_up`, `bare_sparse`, `snow_ice`, `permanent_water`, `herbaceous_wetland`, `mangroves`, `moss_lichen`.
+3. From `ml/`, run:
 
 ```bash
 python -m carbonscope_ml.landcover.pipeline --aoi area.geojson --year 2024 --n-points 500 --checked data/checked_points.csv --report data/last_report.json
 ```
 
-The model is saved to `ml/models/landcover_rf.joblib`. The report lists how many points were used, the class counts, and the accuracy and Macro-F1 on the hand-checked points.
+Training stops with a clear error instead of training on bad data:
 
-## Status
+- no sample points, or no point with a WorldCover label,
+- an unknown label in the checked CSV, or a malformed CSV,
+- fewer than 2 classes, or fewer than 5 points in any class,
+- any point with a year outside 2017 to 2025.
 
-Implemented and unit-tested offline (no Earth Engine needed):
+The run uses a fixed random seed (42), so the same inputs give the same model.
 
-- Parcel GeoJSON validation and area check (`geojson.py`)
-- NDVI/NDWI, monthly summaries, trend slope and trend words (`landcover/features.py`)
-- Random Forest training, saving, loading, prediction and evaluation (`train.py`, `predict.py`, `evaluate.py`)
-- Training pipeline with a JSON report (`landcover/pipeline.py`)
-- Screening service with validation, error types and the response shape above (`screening.py`)
+## Saved model and how it is loaded
 
-**Not yet verified against live Earth Engine data** (`landcover/sentinel.py`). Every test replaces the Earth Engine calls with fakes. A trained model file must exist in `ml/models/` before `screen_parcel` works.
+The model is saved to `ml/models/landcover_rf.joblib`. It is a bundle with:
 
-**Backend route not in this repo yet.** The `backend/` folder and frontend are not on any branch in this repository. The backend teammate adds the route using the contract above.
+- `format_version` (1),
+- `model`: the fitted Random Forest,
+- `feature_names`: the 8 feature names in training order,
+- `classes`: the class names,
+- `metadata`: when it was trained, the study area, the year, class counts, the seed, the data sources, library versions, and the evaluation.
 
-Run tests from the `ml/` folder:
+A JSON copy of the metadata is written next to it: `landcover_rf.metadata.json`.
+
+Loading (`predict.load_bundle`) fails with a clear error if the file is missing, damaged, from another format version, or built with different feature names. Prediction always builds features with the same function as training.
+
+Models trained before version 0.2.0 do not have this bundle format and must be retrained.
+
+## Evaluation
+
+The pipeline reports accuracy, Macro-F1, and per-class precision, recall, F1 and support, using the hand-checked points. Classes that appear in the checked points but not in training are listed as `classes_unseen_in_training`. The report does not invent numbers: if there is no checked CSV, the evaluation is `null`.
+
+## Tests
 
 ```bash
+cd ml
 pip install -r requirements-dev.txt
 python -m pytest tests
 ```
+
+All tests run offline except those in `tests/test_live_ee.py`, which are skipped unless you set `CARBONSCOPE_LIVE_EE=1` on a machine with Earth Engine access. Earth Engine calls in the other tests are replaced with fakes or mocks.
+
+The live tests check: Earth Engine starts, random points fall inside the area, the monthly series has the right shape, WorldCover labels are known classes, features are mostly complete, and the saved model screens a small area end to end.
+
+## Rules and methodology references
+
+Every rule cites a clause checked against the PDFs in `rag/data/pdf/`:
+
+- BM FR05.002 para 6 and 7(a): wetland land is excluded.
+- BM FR05.002 para 7(b): soil disturbance of at most 10% on organic or high-SOC land.
+- BM FR05.002 para 8 and section 3.4: the adopted tools BM-T-AR-001 to BM-T-AR-006 also apply.
+- BM FR05.002 para 12: baseline and additionality, through BM-T-AR-001.
+- BM FR05.002 para 13(a) and (b): stratification by vegetation and crown cover, and the planting or management plan.
+- BM FR05.002 para 22(a) and 23: monitoring plan and record keeping.
+- BM FR05.002 para 24: forest inventory practices in the project design document.
+- BM FR05.002 para 25 and 26: precision and data requirements, through BM-T-AR-004.
+- BM FR05.001 para 6 and 7(a): degraded mangrove habitats, which fall under a different methodology.
+
+Not verified in the documents available here, so they are reported as unresolved or as team requirements:
+
+- the BEE definitions of "wetland" and "forest" (neither was found in the PDFs),
+- the historical-eligibility test (the team requires historical evidence; no methodology clause was found for it),
+- the content of the tools BM-T-AR-001 to BM-T-AR-006, which are not in this repository.
+
+## Scoring
+
+Scores and traffic lights come from `scoring/__init__.py` and the constants in `config.py`:
+
+- Red: any implemented check fails.
+- Orange: any check needs review, data coverage is below 50%, or the score is below 80.
+- Green: otherwise.
+- Score: starts at 100, minus 20 for each review, minus 0 for each unresolved check. Unresolved checks are listed as reasons but do not lower the score.
+
+## Thresholds and rules that need team confirmation
+
+All of these are in `carbonscope_ml/config.py` and marked `TEAM CONFIRM`. They are provisional and are not official CCTS or BEE values.
+
+| Setting | Current value | Why it needs confirmation |
+|---|---|---|
+| `KARNATAKA_BOUNDS` | 74.0–78.6 E, 11.5–18.5 N | Approximate box, not the official boundary |
+| `MIN_AREA_KM2` / `MAX_AREA_KM2` | 0.01 / 50 | Parcel size limits |
+| `MIN_YEAR` / `MAX_YEAR` | 2017 / 2025 | Satellite years allowed |
+| `WETLAND_REVIEW_SHARE` / `WETLAND_FAIL_SHARE` | 10% / 50% | Share of water and wetland points. The BEE wetland definition is not in the documents |
+| `MANGROVE_REVIEW_SHARE` | 5% | Share of mangrove points that triggers a review under BM FR05.001 |
+| `TREE_REVIEW_SHARE` | 30% | Team heuristic. The methodology text does not define a forest threshold |
+| `MIN_DATA_COVERAGE` | 50% | Share of sample points with usable data |
+| `PENALTY_REVIEW` / `PENALTY_UNRESOLVED` | 20 / 0 | Score penalties |
+| `GREEN_MIN_SCORE` | 80 | Minimum score for green |
+| `MIN_POINTS_PER_CLASS` | 5 | Training samples required per class |
+| `TREND_THRESHOLD` | 0.01 per year | Slope that counts as increasing or decreasing |
+| `MAX_CLOUD_PERCENT` | 20 | Scene-level cloud pre-filter |
+
+The team also needs to decide these items:
+
+- whether an unresolved methodology check should lower the score,
+- whether the historical-evidence requirement has a verified methodology clause,
+- whether the study area for training can be larger than the 50 km² limit for parcels (training does not apply the parcel limit).
+
+## Known limitations
+
+- The live Earth Engine path was not run in the development environment, because it has no credentials. Run the live tests on a machine with access before relying on the results.
+- The land-cover model is trained on ESA WorldCover 2021 labels and used with later satellite years. It has not been checked against field data unless hand-checked points are supplied.
+- Random points and monthly medians give shares of sample points, not an exact area measurement.
+- Only the methodology checks in `rules/checks.py` are implemented. Most BM FR05.002 requirements depend on documents not in this repository.
+- Self-intersecting polygons and MultiPolygon parcels are not supported.
+- The module does not check land tenure or ownership.
+- This is a screening aid. Its output cannot establish historical eligibility.
+
+## Changes from the previous version
+
+- `screen_land` now returns the full result described above. Earlier, `screen_land` was the land-cover-only function. That function is now `carbonscope_ml.landcover.classify_parcel`.
+- `screen_parcel` still works and returns the same full result.
+- The traffic light is also returned at the top level as `traffic_light`. `screening.flags` and `screening.notes` are kept.
+- The model file is a bundle (see "Saved model"). Models saved by earlier versions must be retrained.
+- Exceptions moved to `carbonscope_ml/errors.py`. The names are unchanged and still importable from `carbonscope_ml`.
+
+## Status
+
+Implemented, tested offline, and ready for handover. The only open items are the live Earth Engine run and the team confirmations listed above.

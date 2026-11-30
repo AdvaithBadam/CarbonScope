@@ -3,27 +3,18 @@
 Rules (kept simple for the mini project):
 - A GeoJSON Feature with a Polygon geometry, or a bare Polygon geometry.
 - One exterior ring only (no holes), closed (first point == last point), at least 3 corners.
-- Coordinates are [longitude, latitude] numbers inside the supported area (Karnataka, see below).
+- Coordinates are [longitude, latitude] numbers inside the supported area (Karnataka).
 - Area between MIN_AREA_KM2 and MAX_AREA_KM2.
 
 Not checked yet: self-intersecting rings and MultiPolygon parcels (rejected as unsupported).
+The limits come from carbonscope_ml.config and are provisional until the team confirms them.
 """
 
 import math
 from dataclasses import dataclass
 
-# Approximate bounding box of Karnataka. Also catches swapped [lat, lon] input.
-KARNATAKA_BOUNDS = {"min_lon": 74.0, "max_lon": 78.6, "min_lat": 11.5, "max_lat": 18.5}
-MIN_AREA_KM2 = 0.01
-MAX_AREA_KM2 = 50.0
-
-
-class ParcelValidationError(ValueError):
-    """Raised when the parcel or request is invalid. `errors` lists every problem found."""
-
-    def __init__(self, errors):
-        self.errors = list(errors)
-        super().__init__("; ".join(self.errors))
+from . import config
+from .errors import ParcelValidationError
 
 
 @dataclass(frozen=True)
@@ -49,8 +40,8 @@ def polygon_area_km2(coords):
     return abs(total) / 2.0
 
 
-def validate_parcel(geojson, bounds=KARNATAKA_BOUNDS, min_area=MIN_AREA_KM2, max_area=MAX_AREA_KM2):
-    """Return a ValidatedParcel, or raise ParcelValidationError listing all problems."""
+def _outer_ring(geojson):
+    """Return the list of raw [lon, lat] positions, after checking the GeoJSON shape."""
     if not isinstance(geojson, dict):
         raise ParcelValidationError(["Parcel must be a GeoJSON object"])
 
@@ -73,9 +64,11 @@ def validate_parcel(geojson, bounds=KARNATAKA_BOUNDS, min_area=MIN_AREA_KM2, max
     ring = rings[0]
     if not isinstance(ring, list) or len(ring) < 4:
         raise ParcelValidationError(["Polygon ring needs at least 3 corners plus a closing point"])
+    return ring
 
-    errors = []
-    coords = []
+
+def _ring_coords(ring):
+    errors, coords = [], []
     for i, pos in enumerate(ring):
         if not (isinstance(pos, list) and len(pos) >= 2 and _is_number(pos[0]) and _is_number(pos[1])):
             errors.append(f"Position {i} must be [longitude, latitude] with numbers")
@@ -83,7 +76,29 @@ def validate_parcel(geojson, bounds=KARNATAKA_BOUNDS, min_area=MIN_AREA_KM2, max
         coords.append((float(pos[0]), float(pos[1])))
     if errors:
         raise ParcelValidationError(errors)
+    return coords
 
+
+def geojson_bbox(geojson):
+    """Bounding box (min_lon, min_lat, max_lon, max_lat) of a Feature or Polygon. No area limits.
+
+    Used for study areas that may be larger than a single parcel (training data).
+    """
+    ring = _ring_coords(_outer_ring(geojson))
+    lons = [lon for lon, _ in ring]
+    lats = [lat for _, lat in ring]
+    return (min(lons), min(lats), max(lons), max(lats))
+
+
+def validate_parcel(geojson, bounds=None, min_area=None, max_area=None):
+    """Return a ValidatedParcel, or raise ParcelValidationError listing all problems."""
+    bounds = bounds or config.KARNATAKA_BOUNDS
+    min_area = config.MIN_AREA_KM2 if min_area is None else min_area
+    max_area = config.MAX_AREA_KM2 if max_area is None else max_area
+
+    coords = _ring_coords(_outer_ring(geojson))
+
+    errors = []
     if coords[0] != coords[-1]:
         errors.append("Polygon ring must be closed (first and last position must be equal)")
 

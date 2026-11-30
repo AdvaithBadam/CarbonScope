@@ -1,5 +1,4 @@
 earthengine-api
 numpy
-pandas
 scikit-learn
 joblib

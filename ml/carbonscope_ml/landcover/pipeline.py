@@ -1,17 +1,19 @@
-"""End-to-end training pipeline for the land-cover model.
+"""Reproducible training pipeline for the land-cover model.
 
 Steps:
-1. Sample random points inside the study area (Earth Engine).
-2. Get monthly NDVI/NDWI for each point and build the 8 features.
-3. Get ESA WorldCover labels for the same points (weak labels) and train the Random Forest.
-4. If a hand-checked CSV is given, evaluate the model on those points (accuracy, Macro-F1).
-5. Save the model to ml/models/ and return a short report.
+1. Sample random points inside the study area (Earth Engine, fixed seed).
+2. Get monthly NDVI/NDWI for each point and build the 8 features (same code as inference).
+3. Get ESA WorldCover labels for the same points (weak labels).
+4. Check the training data (no empty data, no unknown labels, enough points per class).
+5. Train the Random Forest.
+6. If a hand-checked CSV is given, evaluate on those points (accuracy, Macro-F1, per class).
+7. Save the model bundle and its metadata to ml/models/ and return a report.
 
 Run from the ml/ folder:
 
     python -m carbonscope_ml.landcover.pipeline \
         --aoi area.geojson --year 2024 --n-points 500 \
-        --checked ../ml/data/checked_points.csv
+        --checked data/checked_points.csv --report data/last_report.json
 
 The checked CSV has columns: lon,lat,label  (label = a WorldCover class name, e.g. tree_cover).
 """
@@ -19,93 +21,110 @@ The checked CSV has columns: lon,lat,label  (label = a WorldCover class name, e.
 import argparse
 import csv
 import json
+from datetime import datetime, timezone
 from pathlib import Path
 
 import numpy as np
+import sklearn
 
+from .. import config
+from ..errors import TrainingDataError
+from ..geojson import geojson_bbox
 from . import sentinel
-from .classes import WORLDCOVER_CLASSES
 from .evaluate import evaluate
-from .features import FEATURE_NAMES, point_feature_vector
-from .predict import DEFAULT_MODEL_PATH
-from .train import save_model, train_model
-
-VALID_LABELS = set(WORLDCOVER_CLASSES.values())
-
-
-def build_feature_matrix(series):
-    """Turn {"ndvi": (n,12), "ndwi": (n,12)} into an (n, 8) feature matrix."""
-    n_points = series["ndvi"].shape[0]
-    return np.array([
-        point_feature_vector(series["ndvi"][i], series["ndwi"][i])
-        for i in range(n_points)
-    ]).reshape(n_points, len(FEATURE_NAMES))
+from .features import FEATURE_NAMES, build_feature_matrix
+from .predict import DEFAULT_MODEL_PATH, save_bundle
+from .train import VALID_LABELS, train_model, validate_training_data
 
 
 def load_checked_points(csv_path):
-    """Read hand-checked points. Returns (points, labels). Raises on unknown labels."""
+    """Read hand-checked points. Returns (points, labels). Raises ValueError on unknown labels."""
     points, labels, bad = [], [], []
     with open(csv_path, newline="", encoding="utf-8") as f:
-        for line_no, row in enumerate(csv.DictReader(f), start=2):
-            label = row["label"].strip()
+        reader = csv.DictReader(f)
+        if not {"lon", "lat", "label"} <= set(reader.fieldnames or []):
+            raise TrainingDataError("The checked CSV must have the columns lon, lat, label.")
+        for line_no, row in enumerate(reader, start=2):
+            label = (row["label"] or "").strip()
             if label not in VALID_LABELS:
                 bad.append(f"line {line_no}: '{label}'")
                 continue
-            points.append((float(row["lon"]), float(row["lat"])))
+            try:
+                points.append((float(row["lon"]), float(row["lat"])))
+            except (TypeError, ValueError):
+                bad.append(f"line {line_no}: coordinates are not numbers")
+                continue
             labels.append(label)
     if bad:
-        raise ValueError("Unknown labels in checked CSV: " + "; ".join(bad))
+        raise TrainingDataError("Invalid rows in checked CSV: " + "; ".join(bad))
     if not points:
-        raise ValueError(f"No rows found in {csv_path}")
+        raise TrainingDataError(f"No rows found in {csv_path}")
     return points, labels
 
 
-def run_pipeline(aoi_geojson, year, n_points, model_path=DEFAULT_MODEL_PATH,
-                 checked_csv=None, seed=42):
-    """Train on WorldCover weak labels, evaluate on hand-checked points, save the model."""
+def run_pipeline(aoi_geojson, year=config.DEFAULT_YEAR, n_points=config.DEFAULT_POINTS,
+                 model_path=DEFAULT_MODEL_PATH, checked_csv=None, seed=config.RANDOM_STATE):
+    """Train on WorldCover weak labels, evaluate on hand-checked points, save the model bundle."""
+    if not config.MIN_YEAR <= year <= config.MAX_YEAR:
+        raise ValueError(f"year must be from {config.MIN_YEAR} to {config.MAX_YEAR}")
+    aoi_bbox = geojson_bbox(aoi_geojson)
+
     points = sentinel.sample_points(aoi_geojson, n_points=n_points, seed=seed)
     if not points:
-        raise ValueError("No sample points were returned for this area.")
+        raise TrainingDataError("No sample points were returned for this study area.")
 
     series = sentinel.point_index_series(points, year)
     X = build_feature_matrix(series)
     weak_labels = sentinel.worldcover_labels(points)
 
-    # Keep only points that have a WorldCover label and usable features.
     keep = [i for i, label in enumerate(weak_labels) if label is not None]
-    X_train = X[keep]
-    y_train = np.array([weak_labels[i] for i in keep])
-    if len(y_train) == 0:
-        raise ValueError("No points had a WorldCover label. Try a different area or year.")
-
+    if not keep:
+        raise TrainingDataError("No points had a WorldCover label. Try a different area or year.")
+    X_train, y_train, class_counts = validate_training_data(
+        X[keep], [weak_labels[i] for i in keep]
+    )
     model = train_model(X_train, y_train, random_state=seed)
 
-    report = {
-        "year": year,
-        "points_sampled": len(points),
-        "points_used_for_training": int(len(y_train)),
-        "training_labels": "ESA WorldCover v200 (weak labels)",
-        "class_counts": {k: int(v) for k, v in zip(*np.unique(y_train, return_counts=True))},
-        "feature_names": FEATURE_NAMES,
-    }
-
+    evaluation, evaluation_labels, unseen = None, "none (no checked CSV given)", []
     if checked_csv:
         checked_points, checked_labels = load_checked_points(checked_csv)
         X_checked = build_feature_matrix(sentinel.point_index_series(checked_points, year))
-        report["evaluation"] = evaluate(model, X_checked, np.array(checked_labels))
-        report["evaluation_labels"] = "hand-checked points"
-    else:
-        report["evaluation"] = None
-        report["evaluation_labels"] = "none (no checked CSV given)"
+        evaluation = evaluate(model, X_checked, np.array(checked_labels))
+        evaluation_labels = "hand-checked points"
+        unseen = sorted(set(checked_labels) - set(model.classes_))
 
-    report["model_path"] = str(save_model(model, model_path))
-    return report
+    metadata = {
+        "trained_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+        "study_area_bbox": list(aoi_bbox),
+        "year": year,
+        "n_points_requested": n_points,
+        "n_points_sampled": len(points),
+        "n_training_points": int(len(y_train)),
+        "class_counts": class_counts,
+        "feature_names": list(FEATURE_NAMES),
+        "random_state": seed,
+        "data_sources": {
+            "satellite": config.S2_COLLECTION,
+            "max_cloud_percent": config.MAX_CLOUD_PERCENT,
+            "cloud_mask": "SCL classes " + ", ".join(str(c) for c in config.SCL_BAD_CLASSES) + " removed",
+            "reflectance_offset": "BOA_ADD_OFFSET applied",
+            "labels": config.WORLDCOVER_IMAGE,
+            "label_year_note": f"WorldCover is a {config.WORLDCOVER_YEAR} map used with {year} features",
+        },
+        "library_versions": {"scikit-learn": sklearn.__version__, "numpy": np.__version__},
+        "evaluation": evaluation,
+        "evaluation_labels": evaluation_labels,
+        "classes_unseen_in_training": unseen,
+    }
+    model_file = save_bundle(model, metadata, model_path)
+
+    return {**metadata, "model_path": str(model_file)}
 
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description="Train the CarbonScope land-cover model.")
     parser.add_argument("--aoi", required=True, help="GeoJSON file with the study area polygon")
-    parser.add_argument("--year", type=int, default=2024)
+    parser.add_argument("--year", type=int, default=config.DEFAULT_YEAR)
     parser.add_argument("--n-points", type=int, default=500)
     parser.add_argument("--checked", help="CSV of hand-checked points (lon,lat,label)")
     parser.add_argument("--model", default=str(DEFAULT_MODEL_PATH), help="where to save the model")

@@ -6,17 +6,22 @@
 For each index we keep 4 numbers per point:
 mean, min, max over the year, and the trend slope (change per year).
 So one point becomes an 8-number feature vector (see FEATURE_NAMES).
+
+Training and prediction both build features with build_feature_matrix(), so the
+feature order is always the same. The trained model also stores FEATURE_NAMES and
+refuses to predict if they differ.
 """
 
 import numpy as np
+
+from .. import config
 
 FEATURE_NAMES = [
     "ndvi_mean", "ndvi_min", "ndvi_max", "ndvi_slope",
     "ndwi_mean", "ndwi_min", "ndwi_max", "ndwi_slope",
 ]
 
-# A slope bigger than this (per year) counts as increasing or decreasing.
-TREND_THRESHOLD = 0.01
+MONTHS = 12
 
 
 def normalized_difference(a, b):
@@ -69,12 +74,26 @@ def point_feature_vector(ndvi_series, ndwi_series):
     return np.array(summarize_series(ndvi_series) + summarize_series(ndwi_series), dtype=float)
 
 
+def build_feature_matrix(series):
+    """Turn {"ndvi": (n, 12), "ndwi": (n, 12)} into an (n, 8) matrix in FEATURE_NAMES order."""
+    ndvi_values = np.asarray(series["ndvi"], dtype=float)
+    ndwi_values = np.asarray(series["ndwi"], dtype=float)
+    if ndvi_values.shape != ndwi_values.shape or (ndvi_values.size and ndvi_values.shape[1] != MONTHS):
+        raise ValueError(f"Expected (n, {MONTHS}) NDVI and NDWI arrays of the same shape")
+    n_points = ndvi_values.shape[0]
+    if n_points == 0:
+        return np.empty((0, len(FEATURE_NAMES)))
+    return np.array([
+        point_feature_vector(ndvi_values[i], ndwi_values[i]) for i in range(n_points)
+    ])
+
+
 def trend_label(slope):
     """Turn a slope into a word for the app: increasing, stable, decreasing."""
     if slope is None or np.isnan(slope):
         return "insufficient_data"
-    if slope > TREND_THRESHOLD:
+    if slope > config.TREND_THRESHOLD:
         return "increasing"
-    if slope < -TREND_THRESHOLD:
+    if slope < -config.TREND_THRESHOLD:
         return "decreasing"
     return "stable"

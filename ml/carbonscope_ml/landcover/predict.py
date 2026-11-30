@@ -1,38 +1,113 @@
-"""Load the saved model and classify points."""
+"""Save, load and use the trained land-cover model.
 
+A saved model is a "bundle" (a dict) written with joblib:
+    format_version  int
+    model           the fitted RandomForestClassifier
+    feature_names   the 8 feature names, in the order the model expects
+    classes         the land-cover class names the model can output
+    metadata        training details (dates, data sources, evaluation, counts)
+
+A JSON copy of the metadata is written next to it (landcover_rf.metadata.json) so it can be read without loading the model.
+"""
+
+import json
 from collections import Counter
 from pathlib import Path
 
 import joblib
 import numpy as np
 
-DEFAULT_MODEL_PATH = Path(__file__).resolve().parents[2] / "models" / "landcover_rf.joblib"
+from .. import config
+from ..errors import FeatureMismatchError, ModelFormatError, ModelNotAvailableError
+from .features import FEATURE_NAMES
+
+DEFAULT_MODEL_DIR = Path(__file__).resolve().parents[2] / "models"
+DEFAULT_MODEL_PATH = DEFAULT_MODEL_DIR / "landcover_rf.joblib"
 
 
-def load_model(path=DEFAULT_MODEL_PATH):
-    path = Path(path)
-    if not path.exists():
-        raise FileNotFoundError(
-            f"No trained model at {path}. Train the model first (see ml/README.md)."
+def metadata_path_for(model_path):
+    return Path(model_path).with_suffix(".metadata.json")
+
+
+def _json_safe(value):
+    """Convert numpy types and tuples into plain JSON types."""
+    if isinstance(value, dict):
+        return {str(k): _json_safe(v) for k, v in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_json_safe(v) for v in value]
+    if isinstance(value, np.generic):
+        return value.item()
+    return value
+
+
+def save_bundle(model, metadata, model_path=DEFAULT_MODEL_PATH):
+    """Save the model with its feature names, classes and metadata. Returns the model path."""
+    model_path = Path(model_path)
+    model_path.parent.mkdir(parents=True, exist_ok=True)
+    classes = [str(c) for c in model.classes_]
+    bundle = {
+        "format_version": config.MODEL_FORMAT_VERSION,
+        "model": model,
+        "feature_names": list(FEATURE_NAMES),
+        "classes": classes,
+        "metadata": _json_safe(metadata),
+    }
+    joblib.dump(bundle, model_path)
+    metadata_path_for(model_path).write_text(
+        json.dumps(_json_safe({**metadata, "feature_names": list(FEATURE_NAMES), "classes": classes}),
+                   indent=2),
+        encoding="utf-8",
+    )
+    return model_path
+
+
+def load_bundle(model_path=DEFAULT_MODEL_PATH):
+    """Load a saved bundle. Raises ModelNotAvailableError, ModelFormatError or FeatureMismatchError."""
+    model_path = Path(model_path)
+    if not model_path.exists():
+        raise ModelNotAvailableError(
+            f"No trained land-cover model at {model_path}. Train the model first (see ml/README.md)."
         )
-    return joblib.load(path)
+    try:
+        bundle = joblib.load(model_path)
+    except Exception as exc:
+        raise ModelFormatError(f"The model file at {model_path} could not be read.") from exc
+
+    if not isinstance(bundle, dict) or "model" not in bundle or "feature_names" not in bundle:
+        raise ModelFormatError(f"{model_path} is not a CarbonScope land-cover model bundle.")
+    if bundle.get("format_version") != config.MODEL_FORMAT_VERSION:
+        raise ModelFormatError(
+            f"Unsupported model format version {bundle.get('format_version')}; "
+            f"expected {config.MODEL_FORMAT_VERSION}. Retrain the model."
+        )
+    if list(bundle["feature_names"]) != list(FEATURE_NAMES):
+        raise FeatureMismatchError(
+            "The model was trained with different features than this code. Retrain the model."
+        )
+    return bundle
 
 
-def predict_points(model, X):
-    """One class name per point. None where the point has missing features."""
+def predict_points(bundle, X):
+    """One class name per point. None where a point has missing features."""
+    if list(bundle["feature_names"]) != list(FEATURE_NAMES):
+        raise FeatureMismatchError("Feature names do not match the model.")
     X = np.asarray(X, dtype=float)
+    if X.size == 0:
+        return []
+    if X.ndim != 2 or X.shape[1] != len(FEATURE_NAMES):
+        raise FeatureMismatchError(f"Expected rows with {len(FEATURE_NAMES)} features.")
+
     labels = [None] * len(X)
     mask = ~np.isnan(X).any(axis=1)
     if mask.any():
-        predicted = model.predict(X[mask])
-        idx = np.flatnonzero(mask)
-        for i, label in zip(idx, predicted):
+        predicted = bundle["model"].predict(X[mask])
+        for i, label in zip(np.flatnonzero(mask), predicted):
             labels[i] = str(label)
     return labels
 
 
 def class_fractions(labels):
-    """Share of valid points in each class, e.g. {"tree_cover": 0.4, ...}."""
+    """Share of valid points in each class, e.g. {"tree_cover": 0.4, ...}. Largest first."""
     valid = [label for label in labels if label is not None]
     if not valid:
         return {}

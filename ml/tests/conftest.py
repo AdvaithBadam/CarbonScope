@@ -1,7 +1,89 @@
+import os
 import sys
 from pathlib import Path
 
-# Make `import carbonscope_ml` work when running pytest from the repo root or from ml/.
+import numpy as np
+import pytest
+
+# Make `import carbonscope_ml` and `import helpers` work from the repo root or from ml/.
 ML_DIR = Path(__file__).resolve().parents[1]
-if str(ML_DIR) not in sys.path:
-    sys.path.insert(0, str(ML_DIR))
+for path in (ML_DIR, ML_DIR / "tests"):
+    if str(path) not in sys.path:
+        sys.path.insert(0, str(path))
+
+from carbonscope_ml.landcover import sentinel  # noqa: E402
+from helpers import monthly_series  # noqa: E402
+
+
+def pytest_configure(config):
+    config.addinivalue_line("markers", "live: needs real Earth Engine access (set CARBONSCOPE_LIVE_EE=1)")
+
+
+class FakeSentinel:
+    """Offline stand-in for the Earth Engine functions in sentinel.py.
+
+    class_for_point(i) decides the land type of point i. Set nan_points to make points
+    have no satellite data, and set the *_error attributes to make calls fail.
+    """
+
+    def __init__(self):
+        self.rng = np.random.default_rng(7)
+        self.sample_calls = 0
+        self.series_calls = 0
+        self.nan_points = set()
+        self.sample_error = None
+        self.series_error = None
+        self.labels_error = None
+        self.class_for_point = lambda i, n: "tree_cover" if i < int(n * 0.7) else "permanent_water"
+        self.worldcover_for_point = None   # optional override: f(i, n) -> label or None
+
+    def sample_points(self, geojson, n_points=200, seed=42):
+        self.sample_calls += 1
+        if self.sample_error is not None:
+            raise self.sample_error
+        return [(75.6 + i * 1e-4, 13.3 + i * 1e-4) for i in range(n_points)]
+
+    def point_index_series(self, points, year):
+        self.series_calls += 1
+        if self.series_error is not None:
+            raise self.series_error
+        n = len(points)
+        names = [self.class_for_point(i, n) for i in range(n)]
+        return monthly_series(names, self.rng, nan_rows=self.nan_points)
+
+    def worldcover_labels(self, points):
+        if self.labels_error is not None:
+            raise self.labels_error
+        n = len(points)
+        if self.worldcover_for_point is not None:
+            return [self.worldcover_for_point(i, n) for i in range(n)]
+        return [self.class_for_point(i, n) for i in range(n)]
+
+
+@pytest.fixture
+def fake_sentinel(monkeypatch):
+    fake = FakeSentinel()
+    monkeypatch.setattr(sentinel, "sample_points", fake.sample_points)
+    monkeypatch.setattr(sentinel, "point_index_series", fake.point_index_series)
+    monkeypatch.setattr(sentinel, "worldcover_labels", fake.worldcover_labels)
+    return fake
+
+
+@pytest.fixture
+def trained_model_file(tmp_path):
+    """A small saved model bundle trained on the synthetic land types."""
+    from helpers import synthetic_training
+    from carbonscope_ml.landcover.predict import save_bundle
+    from carbonscope_ml.landcover.train import train_model
+
+    X, y = synthetic_training(per_class=40)
+    model = train_model(X, y)
+    path = tmp_path / "models" / "landcover_rf.joblib"
+    save_bundle(model, {"trained_at": "test", "test": True}, path)
+    return path
+
+
+@pytest.fixture
+def live_ee_enabled():
+    if os.environ.get("CARBONSCOPE_LIVE_EE") != "1":
+        pytest.skip("Live Earth Engine test: set CARBONSCOPE_LIVE_EE=1 on a machine with Earth Engine access")
