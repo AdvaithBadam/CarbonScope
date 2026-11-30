@@ -119,42 +119,60 @@ def format_report(diag, scene_counts=None):
     return "\n".join(lines)
 
 
-def class_table(requested_per_class, sampled_labels, complete_labels):
+def class_table(requested_per_class, sampled_labels, complete_labels, available=None):
     """One row per WorldCover class with the actual counts.
 
     requested_per_class: how many points were asked for in each class.
     sampled_labels: the class of every point Earth Engine returned.
     complete_labels: the class of every point that also has complete satellite features.
+    available: optional {class name: WorldCover pixels in the area}, from worldcover_pixel_counts.
 
     Status: "absent" (no pixel of this class in the area), "too_few" (fewer than
-    MIN_POINTS_PER_CLASS usable points), or "ok".
+    MIN_POINTS_PER_CLASS usable points), or "ok". With `available`, absence is decided by the
+    full pixel count, and "short" is True when the sample returned fewer pixels than both the
+    request and the available count allow (a sampling problem, not a study-area problem).
     """
     sampled = Counter(sampled_labels)
     complete = Counter(complete_labels)
+    requested = int(requested_per_class)
     rows = []
     for name in WORLDCOVER_CLASSES.values():
         s, c = sampled.get(name, 0), complete.get(name, 0)
-        if s == 0:
+        row = {"class": name, "requested": requested, "sampled": int(s),
+               "complete_features": int(c)}
+        if available is not None:
+            pixels = int(available.get(name, 0))
+            row["available_pixels"] = pixels
+            absent = pixels == 0
+            row["short"] = bool(not absent and s < min(requested, pixels))
+        else:
+            absent = s == 0
+            row["short"] = False
+        if absent:
             status = "absent"
         elif c < config.MIN_POINTS_PER_CLASS:
             status = "too_few"
         else:
             status = "ok"
-        rows.append({"class": name, "requested": int(requested_per_class),
-                     "sampled": int(s), "complete_features": int(c), "status": status})
+        row["status"] = status
+        rows.append(row)
     return rows
 
 
 def format_class_table(rows):
-    """Readable per-class counts. Explains absent classes and classes with too few points."""
+    """Readable per-class counts. Explains absent, too-few and short classes."""
     lines = [f"Land-cover sample counts (requested per class: {rows[0]['requested'] if rows else 0}, "
              f"minimum usable per class: {config.MIN_POINTS_PER_CLASS}):"]
     for row in rows:
+        available = (f"available {row['available_pixels']} pixels, "
+                     if "available_pixels" in row else "")
         detail = ""
         if row["status"] == "absent":
             detail = "  no pixels of this class in the study area (WorldCover 2021)"
         elif row["status"] == "too_few":
             detail = "  too few usable points: use a larger study area or more points"
-        lines.append(f"  {row['class']}: sampled {row['sampled']}, complete features "
+        if row.get("short"):
+            detail += "  sample returned fewer pixels than the area has"
+        lines.append(f"  {row['class']}: {available}sampled {row['sampled']}, complete features "
                      f"{row['complete_features']}, {row['status']}{detail}")
     return "\n".join(lines)

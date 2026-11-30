@@ -164,8 +164,10 @@ def test_absent_classes_are_reported_and_left_out_of_training(fake_sentinel, tmp
     table = {row["class"]: row for row in report["class_sample_counts"]}
     assert set(table) == set(ALL_CLASSES)
     assert table["tree_cover"] == {"class": "tree_cover", "requested": 5, "sampled": 5,
-                                   "complete_features": 5, "status": "ok"}
+                                   "complete_features": 5, "available_pixels": 140,
+                                   "short": False, "status": "ok"}
     assert table["cropland"]["status"] == "absent"
+    assert table["cropland"]["available_pixels"] == 0
     assert "cropland" in report["classes_absent_from_study_area"]
     assert "tree_cover" not in report["classes_absent_from_study_area"]
     assert len(report["classes_absent_from_study_area"]) == len(ALL_CLASSES) - 2
@@ -186,8 +188,8 @@ def test_too_few_usable_points_stops_training_and_shows_the_table(fake_sentinel,
         pipeline.run_pipeline(STUDY_AREA, n_points=30, model_path=model)
     message = str(exc.value)
     assert "Too few samples per class (minimum 5): cropland (3)" in message
-    assert "cropland: sampled 3, complete features 3, too_few" in message
-    assert "tree_cover: sampled 5, complete features 5, ok" in message
+    assert "cropland: available 3 pixels, sampled 3, complete features 3, too_few" in message
+    assert "tree_cover: available 197 pixels, sampled 5, complete features 5, ok" in message
     assert not model.exists()
 
 
@@ -197,11 +199,99 @@ def test_diagnose_prints_the_per_class_counts(fake_sentinel, tmp_path, capsys):
     pipeline.main(["--aoi", str(aoi), "--n-points", "40", "--diagnose"])
     out = capsys.readouterr().out
     assert "Land-cover sample counts" in out
-    assert "tree_cover: sampled 5, complete features 5, ok" in out
-    assert "cropland: sampled 0, complete features 0, absent" in out
+    assert "tree_cover: available 140 pixels, sampled 5, complete features 5, ok" in out
+    assert "cropland: available 0 pixels, sampled 0, complete features 0, absent" in out
 
 
 def test_parcel_screening_still_uses_uniform_random_points(fake_sentinel, trained_model_file):
     screen_land(PARCEL, n_points=20, model_path=trained_model_file)
     assert fake_sentinel.sample_calls == 1
     assert fake_sentinel.stratified_calls == 0
+
+
+# --- exact pixel counts and shortfall -----------------------------------------------------------
+
+def _histogram_mock(fake_ee, histogram):
+    chain = fake_ee.ImageCollection.return_value.filterBounds.return_value.mosaic.return_value.select.return_value
+    chain.reduceRegion.return_value.getInfo.return_value = histogram
+    return chain.reduceRegion
+
+
+def test_pixel_counts_read_the_histogram_for_every_class(fake_ee):
+    _histogram_mock(fake_ee, {"Map": {"10": 4200, "90": 1, "40": 350.0}})
+    counts = sentinel.worldcover_pixel_counts(STUDY_AREA)
+    assert list(counts) == ALL_CLASSES
+    assert counts["tree_cover"] == 4200
+    assert counts["herbaceous_wetland"] == 1
+    assert counts["cropland"] == 350
+    assert counts["moss_lichen"] == 0
+
+
+def test_pixel_counts_ask_for_every_pixel_not_a_sample(fake_ee):
+    reduce = _histogram_mock(fake_ee, {"Map": {}})
+    sentinel.worldcover_pixel_counts(STUDY_AREA)
+    kwargs = reduce.call_args.kwargs
+    assert kwargs["maxPixels"] == 10 ** 10
+    assert kwargs["scale"] == config.SCALE_METERS
+    fake_ee.Image.assert_not_called()
+
+
+def test_pixel_counts_ignore_keys_that_are_not_numbers(fake_ee):
+    _histogram_mock(fake_ee, {"Map": {"10": 7, "abc": 99}})
+    assert sentinel.worldcover_pixel_counts(STUDY_AREA)["tree_cover"] == 7
+
+
+def test_pixel_count_failure_is_wrapped(fake_ee):
+    chain = fake_ee.ImageCollection.return_value.filterBounds.return_value.mosaic.return_value.select.return_value
+    chain.reduceRegion.side_effect = RuntimeError("timeout")
+    with pytest.raises(EarthEngineError, match="WorldCover pixel count failed"):
+        sentinel.worldcover_pixel_counts(STUDY_AREA)
+
+
+def test_a_class_with_pixels_but_a_short_sample_is_flagged():
+    rows = class_table(45, ["tree_cover"] * 20, ["tree_cover"] * 20,
+                       available={"tree_cover": 900, "herbaceous_wetland": 0})
+    row = {r["class"]: r for r in rows}["tree_cover"]
+    assert row["short"] is True
+    assert row["status"] == "ok"
+
+
+def test_a_class_with_every_available_pixel_sampled_is_not_short():
+    rows = class_table(45, ["herbaceous_wetland"], ["herbaceous_wetland"],
+                       available={"herbaceous_wetland": 1})
+    row = {r["class"]: r for r in rows}["herbaceous_wetland"]
+    assert row["short"] is False
+    assert row["status"] == "too_few"
+    assert row["available_pixels"] == 1
+
+
+def test_zero_available_pixels_means_absent_even_without_a_sample():
+    rows = class_table(45, [], [], available={name: 0 for name in ALL_CLASSES})
+    assert {r["status"] for r in rows} == {"absent"}
+
+
+def test_table_shows_the_available_count_when_it_is_known():
+    rows = class_table(5, ["cropland"], ["cropland"], available={"cropland": 1})
+    text = format_class_table(rows)
+    assert "cropland: available 1 pixels, sampled 1, complete features 1, too_few" in text
+    assert "sample returned fewer pixels" not in text
+
+
+def test_warnings_name_an_absent_wetland_class_and_its_effect():
+    rows = class_table(5, ["tree_cover"] * 5, ["tree_cover"] * 5,
+                       available={"tree_cover": 900, "herbaceous_wetland": 0})
+    notes = pipeline._warnings(rows)
+    assert any("herbaceous_wetland is absent" in n and "wetland screening check" in n for n in notes)
+
+
+def test_warnings_report_a_sampling_shortfall():
+    rows = class_table(45, ["tree_cover"] * 20, ["tree_cover"] * 20,
+                       available={"tree_cover": 900})
+    notes = pipeline._warnings(rows)
+    assert any("returned 20 points but the area has 900 pixels" in n for n in notes)
+
+
+def test_run_pipeline_records_absent_wetland_in_the_report(fake_sentinel, tmp_path):
+    report = pipeline.run_pipeline(STUDY_AREA, n_points=40, model_path=tmp_path / "m.joblib")
+    assert any("herbaceous_wetland is absent" in n for n in report["warnings"])
+    assert "herbaceous_wetland" in report["classes_absent_from_study_area"]

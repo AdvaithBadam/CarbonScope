@@ -75,10 +75,14 @@ def samples_per_class(n_points):
 
 
 def _training_sample(aoi_geojson, n_points, seed):
-    """Stratified sample: (points per class requested, points, WorldCover class of each point)."""
+    """Stratified sample plus the exact WorldCover pixel count per class in the area.
+
+    Returns (points per class requested, points, WorldCover class of each point, pixel counts).
+    """
     per_class = samples_per_class(n_points)
+    available = sentinel.worldcover_pixel_counts(aoi_geojson)
     points, labels = sentinel.stratified_sample(aoi_geojson, points_per_class=per_class, seed=seed)
-    return per_class, points, labels
+    return per_class, points, labels, available
 
 
 def _training_diagnostics(points, series, X, labels):
@@ -95,6 +99,21 @@ def _training_diagnostics(points, series, X, labels):
     return keep, diag
 
 
+def _warnings(table):
+    """Plain-language notes about the sample that the report must carry."""
+    notes = []
+    for row in table:
+        if row["status"] == "absent" and row["class"] == "herbaceous_wetland":
+            notes.append("herbaceous_wetland is absent from the study area. The model cannot predict it, "
+                         "so the wetland screening check can miss wetland in a parcel.")
+        elif row["status"] == "absent":
+            notes.append(f"{row['class']} is absent from the study area and is left out of training.")
+        if row.get("short"):
+            notes.append(f"{row['class']}: the sample returned {row['sampled']} points but the area has "
+                         f"{row['available_pixels']} pixels of this class. This is a sampling shortfall.")
+    return notes
+
+
 def run_pipeline(aoi_geojson, year=config.DEFAULT_YEAR, n_points=config.DEFAULT_POINTS,
                  model_path=DEFAULT_MODEL_PATH, checked_csv=None, seed=config.RANDOM_STATE):
     """Train on WorldCover classes, evaluate on hand-checked points, save the model bundle."""
@@ -102,15 +121,18 @@ def run_pipeline(aoi_geojson, year=config.DEFAULT_YEAR, n_points=config.DEFAULT_
         raise ValueError(f"year must be from {config.MIN_YEAR} to {config.MAX_YEAR}")
     aoi_bbox = geojson_bbox(aoi_geojson)
 
-    per_class, points, labels = _training_sample(aoi_geojson, n_points, seed)
+    per_class, points, labels, available = _training_sample(aoi_geojson, n_points, seed)
     if not points:
-        raise TrainingDataError("No land-cover pixels were found in this study area.")
+        raise TrainingDataError(
+            "No land-cover pixels were found in this study area.\n"
+            + format_class_table(class_table(per_class, [], [], available=available))
+        )
 
     series = sentinel.point_index_series(points, year)
     X = build_feature_matrix(series)
     keep, diag = _training_diagnostics(points, series, X, labels)
     complete_labels = [labels[i] for i in keep if np.isfinite(X[i]).all()]
-    table = class_table(per_class, labels, complete_labels)
+    table = class_table(per_class, labels, complete_labels, available=available)
     logger.info("%s\n%s", format_report(diag), format_class_table(table))
 
     if diag["points_complete"] == 0:
@@ -141,6 +163,9 @@ def run_pipeline(aoi_geojson, year=config.DEFAULT_YEAR, n_points=config.DEFAULT_
         unseen = sorted(set(checked_labels) - set(model.classes_))
 
     absent = [row["class"] for row in table if row["status"] == "absent"]
+    warnings = _warnings(table)
+    for message in warnings:
+        logger.warning("%s", message)
     metadata = {
         "trained_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
         "study_area_bbox": list(aoi_bbox),
@@ -151,6 +176,7 @@ def run_pipeline(aoi_geojson, year=config.DEFAULT_YEAR, n_points=config.DEFAULT_
         "class_counts": class_counts,
         "class_sample_counts": table,
         "classes_absent_from_study_area": absent,
+        "warnings": warnings,
         "sampling": {
             "method": "stratified by WorldCover class (Earth Engine stratifiedSample)",
             "points_per_class_requested": per_class,
@@ -184,14 +210,17 @@ def diagnose(aoi_geojson, year=config.DEFAULT_YEAR, n_points=500, seed=config.RA
     """
     if not config.MIN_YEAR <= year <= config.MAX_YEAR:
         raise ValueError(f"year must be from {config.MIN_YEAR} to {config.MAX_YEAR}")
-    per_class, points, labels = _training_sample(aoi_geojson, n_points, seed)
+    per_class, points, labels, available = _training_sample(aoi_geojson, n_points, seed)
     if not points:
-        raise TrainingDataError("No land-cover pixels were found in this study area.")
+        raise TrainingDataError(
+            "No land-cover pixels were found in this study area.\n"
+            + format_class_table(class_table(per_class, [], [], available=available))
+        )
     series = sentinel.point_index_series(points, year)
     X = build_feature_matrix(series)
     keep, diag = _training_diagnostics(points, series, X, labels)
     complete_labels = [labels[i] for i in keep if np.isfinite(X[i]).all()]
-    table = class_table(per_class, labels, complete_labels)
+    table = class_table(per_class, labels, complete_labels, available=available)
     scenes = sentinel.scene_counts(points, year)
     text = format_report(diag, scenes) + "\n" + format_class_table(table)
     return text, diag, scenes

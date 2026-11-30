@@ -261,23 +261,34 @@ Every run reports one row per WorldCover class, in the log, in the `--diagnose` 
 
 ```
 Land-cover sample counts (requested per class: 45, minimum usable per class: 5):
-  tree_cover: sampled 45, complete features 45, ok
-  cropland: sampled 2, complete features 2, too_few  too few usable points: use a larger study area or more points
-  moss_lichen: sampled 0, complete features 0, absent  no pixels of this class in the study area (WorldCover 2021)
+  tree_cover: available 4200 pixels, sampled 45, complete features 45, ok
+  herbaceous_wetland: available 1 pixels, sampled 1, complete features 1, too_few  too few usable points: use a larger study area or more points
+  moss_lichen: available 0 pixels, sampled 0, complete features 0, absent  no pixels of this class in the study area (WorldCover 2021)
 ```
 
+- `available`: the exact number of WorldCover pixels of the class in the study area. This is a full count of the map, not a sample, so it shows whether the sample could have found enough points.
 - `requested`: the per-class quota.
 - `sampled`: points Earth Engine returned for the class.
 - `complete features`: those points that also have complete satellite features and are used for training.
-- `status`: `ok`, `too_few` (fewer than 5 usable points), or `absent` (the class has no pixels in this study area for WorldCover 2021).
+- `status`: `ok`, `too_few` (fewer than 5 usable points), or `absent` (no pixels of the class in the area).
 
-Absent classes are not an error. They are listed in `classes_absent_from_study_area` in the report and left out of training. A class that is present but has too few usable points is an error, and the error message includes the table, so you can see which class needs a larger study area.
+How to read a `too_few` row:
+
+- If `available` is below 5, the study area does not contain enough of that class. Expand the study area (see below); the minimum is not lowered.
+- If `available` is 5 or more but `sampled` is far lower, the sampler returned fewer pixels than the area has. The row is marked `sample returned fewer pixels than the area has`, and this is a fault to report, not a study-area limit.
+- If `sampled` is 5 or more but `complete features` is lower, the satellite data is missing for those points. Use the satellite diagnostics above the table to see why.
+
+Absent classes are not an error. They are listed in `classes_absent_from_study_area` and left out of training. The report also carries plain-language `warnings`. If `herbaceous_wetland` is absent, the warning says that the model cannot predict wetland, so the wetland screening check can miss it in a parcel. Do not treat a model trained without wetland as covering wetland parcels.
+
+A class that is present but has too few usable points stops training, and the error shows the table.
+
+To make the study area bigger, redraw `area.geojson` to cover a larger part of the same region. Choose an area that contains the classes that are too small, for example a wider area around the reservoirs or coastal wetlands. Re-run `--diagnose` first to confirm that `available` reaches at least 5 for each class you need.
 
 The same report is written to the log during training. If no point has complete features, training stops and the error includes the same report. Nothing is filled in to get around it.
 
 Training stops with a clear error instead of training on bad data:
 
-- no land-cover pixels in the study area (no WorldCover class found),
+- no land-cover pixels in the study area (no WorldCover class found; the error shows the table),
 - an unknown label in the checked CSV, or a malformed CSV,
 - fewer than 2 classes with usable points,
 - any class present in the study area with fewer than 5 usable points (the error shows the per-class table),

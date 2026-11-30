@@ -81,6 +81,15 @@ class FakeSentinel:
                 labels.append(name)
         return points, labels
 
+    def worldcover_pixel_counts(self, geojson):
+        from carbonscope_ml.landcover.classes import WORLDCOVER_CLASSES
+        counts = {name: 0 for name in WORLDCOVER_CLASSES.values()}
+        for i in range(self.universe_size):
+            label = self._pixel_class(i)
+            if label in counts:
+                counts[label] += 1
+        return counts
+
     def point_index_series(self, points, year):
         self.series_calls += 1
         if self.series_error is not None:
@@ -110,6 +119,7 @@ def fake_sentinel(monkeypatch):
     fake = FakeSentinel()
     monkeypatch.setattr(sentinel, "sample_points", fake.sample_points)
     monkeypatch.setattr(sentinel, "stratified_sample", fake.stratified_sample)
+    monkeypatch.setattr(sentinel, "worldcover_pixel_counts", fake.worldcover_pixel_counts)
     monkeypatch.setattr(sentinel, "point_index_series", fake.point_index_series)
     monkeypatch.setattr(sentinel, "worldcover_labels", fake.worldcover_labels)
     monkeypatch.setattr(sentinel, "scene_counts", fake.scene_counts)

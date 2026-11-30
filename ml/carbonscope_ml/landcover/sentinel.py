@@ -213,6 +213,43 @@ def stratified_sample(geojson, points_per_class=config.MIN_POINTS_PER_CLASS, see
     return points, labels
 
 
+def worldcover_pixel_counts(geojson):
+    """Exact number of WorldCover pixels of each class in the study area (2021 map).
+
+    A count of 0 means the class is absent from the area. This is a full count of the pixels,
+    not a sample, so it shows whether the stratified sample could have found enough points.
+    Returns {class name: pixel count} for every WorldCover class.
+    """
+    ee = get_ee()
+    geometry = geojson["geometry"] if geojson.get("type") == "Feature" else geojson
+    try:
+        region = ee.Geometry(geometry)
+        land_cover = (
+            ee.ImageCollection(config.WORLDCOVER_COLLECTION)
+            .filterBounds(region)
+            .mosaic()
+            .select("Map")
+        )
+        histogram = land_cover.reduceRegion(
+            reducer=ee.Reducer.frequencyHistogram(),
+            geometry=region,
+            scale=config.SCALE_METERS,
+            maxPixels=10 ** 10,
+            tileScale=4,
+        ).getInfo()
+    except Exception as exc:
+        raise EarthEngineError(f"WorldCover pixel count failed: {exc}") from exc
+
+    raw = (histogram or {}).get("Map") or {}
+    by_code = {}
+    for key, value in raw.items():
+        try:
+            by_code[int(float(key))] = int(value)
+        except (TypeError, ValueError):
+            continue   # not a class value; ignore rather than guess
+    return {name: by_code.get(code, 0) for code, name in WORLDCOVER_CLASSES.items()}
+
+
 def point_index_series(points, year):
     """Monthly NDVI and NDWI for each point over one calendar year.
 
