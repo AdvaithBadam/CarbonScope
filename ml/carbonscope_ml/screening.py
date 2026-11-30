@@ -28,7 +28,7 @@ from .errors import (
 )
 from .geojson import validate_parcel
 from .landcover import classify_parcel
-from .landcover.predict import DEFAULT_MODEL_PATH
+from .landcover.predict import DEFAULT_MODEL_PATH, LEGACY_MODEL_NOTE
 from .rules import evaluate_rules
 from .scoring import score_screening
 
@@ -74,6 +74,14 @@ def _screening_flags(landcover):
         flags.append({"code": "existing_tree_cover",
                       "detail": f"{tree * 100:.0f}% of sampled points are tree cover"})
     return flags
+
+
+def _limitations_for(model):
+    """The fixed limitations, plus a note when the model is an older format."""
+    limitations = list(LIMITATIONS)
+    if model.get("legacy"):
+        limitations.append(LEGACY_MODEL_NOTE)
+    return limitations
 
 
 def screen_land(geojson, year=config.DEFAULT_YEAR, n_points=config.DEFAULT_POINTS, model_path=None):
@@ -141,7 +149,7 @@ def screen_land(geojson, year=config.DEFAULT_YEAR, n_points=config.DEFAULT_POINT
             "flags": _screening_flags(landcover),
             "notes": [] if status == "ok" else ["No usable satellite data was found for this parcel and year."],
         },
-        "limitations": list(LIMITATIONS),
+        "limitations": _limitations_for(raw.get("model", {})),
         "disclaimers": list(DISCLAIMERS),
         "meta": {
             "year": year,

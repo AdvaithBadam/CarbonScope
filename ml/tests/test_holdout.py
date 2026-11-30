@@ -155,8 +155,8 @@ def test_warnings_flag_many_incomplete_natural_points():
     assert any("More than 20%" in n for n in notes)
 
 
-def test_a_version_one_model_is_refused_with_a_retrain_message(tmp_path):
-    """Models trained before the class-share weights used equal priors; they must not load silently."""
+def test_a_version_one_bundle_without_a_forest_is_refused(tmp_path):
+    """Format-1 bundles load only when their estimator is a usable Random Forest."""
     import joblib
     from carbonscope_ml.errors import ModelFormatError
     from carbonscope_ml.landcover.predict import load_bundle

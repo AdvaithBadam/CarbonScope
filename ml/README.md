@@ -289,7 +289,7 @@ A class that is present but has too few usable points stops training, and the er
 
 The stratified sample has the same number of points for every class, so on its own it would tell the model that rare classes are as common as abundant ones. The land-cover shares reported for a parcel would then be inflated for rare classes. To prevent this, every training row is weighted by its class: the class's WorldCover pixel count in the area divided by its number of usable rows. Each class then carries its real share of the study area. The forest is not also class-balanced, so the weights are the only adjustment (`class_weight=None`, recorded in the bundle under `weighting`).
 
-**Models trained before this change must be retrained.** Their parcel shares used equal class priors.
+**Models trained before this change still load, but they are marked as legacy.** Their parcel shares used equal class priors, so `screen_land()` labels the result as legacy and adds a limitation. Retraining removes the mark.
 
 ### Holdout evaluation (the measured accuracy)
 
@@ -346,11 +346,11 @@ The model is saved to `ml/models/landcover_rf.joblib` by default. Use `--model <
 
 A JSON copy of the metadata is written next to it: `landcover_rf.metadata.json`.
 
-Loading (`predict.load_bundle`) fails with a clear error if the file is missing, damaged, from another format version, or built with different feature names. Prediction always builds features with the same function as training.
+Loading (`predict.load_bundle`) fails with a clear error if the file is missing, damaged, from an unsupported format version, or built with different feature names. Format 1 bundles load with a legacy mark (see below). Prediction always builds features with the same function as training.
 
 Models trained before version 0.2.0 do not have this bundle format and must be retrained.
 
-Bundle format version 2 adds the class-share weights. Version 1 bundles are refused with a "Retrain the model" message on purpose: their parcel shares were computed with equal class priors.
+Bundle format version 2 adds the class-share weights. Version 1 bundles still load, after checking that their Random Forest has the current feature count and class list. They are marked `legacy` in `meta.model` of the screening result, and the result's limitations say they were trained with equal class priors. Retraining replaces the mark.
 
 ## Evaluation
 
@@ -440,7 +440,7 @@ The team also needs to decide these items:
 - `screen_land` now returns the full result described above. Earlier, `screen_land` was the land-cover-only function. That function is now `carbonscope_ml.landcover.classify_parcel`.
 - `screen_parcel` still works and returns the same full result.
 - The traffic light is also returned at the top level as `traffic_light`. `screening.flags` and `screening.notes` are kept.
-- The model file is a bundle (see "Saved model"). Models saved by earlier versions must be retrained.
+- The model file is a bundle (see "Saved model"). Models saved before the bundle format must be retrained. Format 1 bundles still load, marked as legacy.
 - Exceptions moved to `carbonscope_ml/errors.py`. The names are unchanged and still importable from `carbonscope_ml`.
 - Added `pyproject.toml`, so the package can be installed with `pip install ./ml`.
 - Added the `CARBONSCOPE_MODEL_PATH` environment variable for the model location.
@@ -448,7 +448,7 @@ The team also needs to decide these items:
 - Earth Engine drops a sample point when any of its bands is masked. Masked months are now marked before sampling and read back as NaN, so one cloudy month no longer removes a whole point.
 - Satellite scenes are limited to the sample points' area, and the Sentinel-2 values are scaled without a second offset.
 - Added the `--diagnose` command and the satellite diagnostics in the report and in the error for empty training data.
-- Training rows are weighted to the study area's class shares. Earlier models used equal class priors (stratified sample plus `class_weight="balanced"`), which inflated the parcel shares for rare classes. **Retrain any model trained before this change.**
+- Training rows are weighted to the study area's class shares. Earlier models used equal class priors (stratified sample plus `class_weight="balanced"`), which inflated the parcel shares for rare classes. Format 1 models still load but are marked legacy; retrain to remove the mark.
 - Added the spatial holdout evaluation (`landcover/holdout.py`): held-out blocks, a training buffer, and scores against WorldCover with JSON and Markdown reports.
 - Earth Engine helpers accept held-out blocks (`cells`) and an exclusion zone (`exclude`), used only by the holdout evaluation. Calls without them are unchanged.
 - Training points are now chosen per WorldCover class (stratified sampling) instead of uniform random points, so rare classes such as `herbaceous_wetland` can reach the minimum. The minimum of 5 points per class is unchanged. Parcel screening still uses uniform random points.

@@ -46,7 +46,8 @@ HOLDOUT_FRACTION = 0.2      # share of blocks held out for evaluation; the rest 
 HOLDOUT_BUFFER_M = 2000     # training points stay at least this far from held-out blocks
 EVAL_MIN_SUPPORT = 5        # a holdout class with fewer reference points is flagged as low support                # TEAM CONFIRM
 MIN_CLASSES = 2
-MODEL_FORMAT_VERSION = 2   # 2: class-share sample weights; version 1 models must be retrained
+MODEL_FORMAT_VERSION = 2   # 2: class-share sample weights
+LEGACY_MODEL_FORMAT_VERSIONS = (1,)  # 1: equal class priors. Loads with a legacy mark; retrain to clear it
 
 # ---- Trend analysis -----------------------------------------------------------------
 # A yearly slope above this value counts as increasing; below its negative, decreasing. TEAM CONFIRM.

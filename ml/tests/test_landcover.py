@@ -8,7 +8,6 @@ from carbonscope_ml.errors import (
     FeatureMismatchError,
     ModelFormatError,
     ModelNotAvailableError,
-    ParcelValidationError,
     TrainingDataError,
 )
 from carbonscope_ml.landcover import classify_parcel

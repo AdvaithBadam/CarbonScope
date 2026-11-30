@@ -15,7 +15,7 @@ import numpy as np
 
 from .. import config
 from .features import FEATURE_NAMES, build_feature_matrix, trend_label
-from .predict import DEFAULT_MODEL_PATH, class_fractions, load_bundle, predict_points
+from .predict import DEFAULT_MODEL_PATH, class_fractions, describe_model, load_bundle, predict_points
 
 NDVI_SLOPE_COL = FEATURE_NAMES.index("ndvi_slope")
 NDWI_SLOPE_COL = FEATURE_NAMES.index("ndwi_slope")
@@ -73,6 +73,7 @@ def classify_parcel(geojson, year=config.DEFAULT_YEAR, n_points=config.DEFAULT_P
         "model": {
             "trained_at": metadata.get("trained_at"),
             "classes": bundle.get("classes", []),
+            **describe_model(bundle),
         },
     }
 

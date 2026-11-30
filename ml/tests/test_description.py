@@ -1,5 +1,3 @@
-import pytest
-
 from carbonscope_ml import screen_land
 from carbonscope_ml.description import build_feedback
 from helpers import PARCEL

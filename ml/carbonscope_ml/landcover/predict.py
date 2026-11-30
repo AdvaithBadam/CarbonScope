@@ -17,6 +17,7 @@ from pathlib import Path
 
 import joblib
 import numpy as np
+from sklearn.ensemble import RandomForestClassifier
 
 from .. import config
 from ..errors import FeatureMismatchError, ModelFormatError, ModelNotAvailableError
@@ -65,6 +66,36 @@ def save_bundle(model, metadata, model_path=DEFAULT_MODEL_PATH):
     return model_path
 
 
+LEGACY_MODEL_NOTE = (
+    "This land-cover model is an older format (format 1) trained with equal class priors. "
+    "Its parcel shares can over-report rare classes. Retrain it with the current training command."
+)
+
+
+def _check_legacy_estimator(bundle, model_path):
+    """A format-1 bundle is accepted only if its estimator matches the current feature and class layout."""
+    model = bundle["model"]
+    if not isinstance(model, RandomForestClassifier):
+        raise ModelFormatError(f"{model_path} does not contain a Random Forest model. Retrain the model.")
+    if getattr(model, "n_features_in_", None) != len(FEATURE_NAMES):
+        raise FeatureMismatchError(
+            "The legacy model was trained with a different number of features. Retrain the model."
+        )
+    if [str(c) for c in model.classes_] != [str(c) for c in bundle.get("classes", [])]:
+        raise ModelFormatError("The legacy model's class list does not match its estimator. Retrain the model.")
+
+
+def describe_model(bundle):
+    """What a result should say about the model that produced it."""
+    version = bundle.get("format_version")
+    legacy = version != config.MODEL_FORMAT_VERSION
+    weighting = (
+        "equal class priors (format 1, trained before class-share weights)" if legacy
+        else "class-share sample weights (format 2)"
+    )
+    return {"format_version": version, "legacy": legacy, "weighting": weighting}
+
+
 def load_bundle(model_path=DEFAULT_MODEL_PATH):
     """Load a saved bundle. Raises ModelNotAvailableError, ModelFormatError or FeatureMismatchError."""
     model_path = Path(model_path)
@@ -79,15 +110,18 @@ def load_bundle(model_path=DEFAULT_MODEL_PATH):
 
     if not isinstance(bundle, dict) or "model" not in bundle or "feature_names" not in bundle:
         raise ModelFormatError(f"{model_path} is not a CarbonScope land-cover model bundle.")
-    if bundle.get("format_version") != config.MODEL_FORMAT_VERSION:
+    version = bundle.get("format_version")
+    if version != config.MODEL_FORMAT_VERSION and version not in config.LEGACY_MODEL_FORMAT_VERSIONS:
         raise ModelFormatError(
-            f"Unsupported model format version {bundle.get('format_version')}; "
+            f"Unsupported model format version {version}; "
             f"expected {config.MODEL_FORMAT_VERSION}. Retrain the model."
         )
     if list(bundle["feature_names"]) != list(FEATURE_NAMES):
         raise FeatureMismatchError(
             "The model was trained with different features than this code. Retrain the model."
         )
+    if version != config.MODEL_FORMAT_VERSION:
+        _check_legacy_estimator(bundle, model_path)
     return bundle
 
 
