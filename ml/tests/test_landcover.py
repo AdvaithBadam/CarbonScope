@@ -2,6 +2,8 @@ import joblib
 import numpy as np
 import pytest
 
+from carbonscope_ml import config
+
 from carbonscope_ml.errors import (
     FeatureMismatchError,
     ModelFormatError,
@@ -111,7 +113,7 @@ def test_load_model_trained_with_other_features_is_rejected(tmp_path):
     model = train_model(X, y)
     path = tmp_path / "other.joblib"
     joblib.dump({
-        "format_version": 1,
+        "format_version": config.MODEL_FORMAT_VERSION,
         "model": model,
         "feature_names": list(reversed(FEATURE_NAMES)),
         "classes": sorted(set(y)),

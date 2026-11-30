@@ -11,7 +11,9 @@ for path in (ML_DIR, ML_DIR / "tests"):
     if str(path) not in sys.path:
         sys.path.insert(0, str(path))
 
+from carbonscope_ml import config  # noqa: E402
 from carbonscope_ml.landcover import sentinel  # noqa: E402
+from carbonscope_ml.landcover.classes import WORLDCOVER_CLASSES  # noqa: E402
 from helpers import monthly_series  # noqa: E402
 
 
@@ -19,18 +21,35 @@ def pytest_configure(config):
     config.addinivalue_line("markers", "live: needs real Earth Engine access (set CARBONSCOPE_LIVE_EE=1)")
 
 
+def _pixel_xy(i):
+    """Simulated pixel i: a fixed spot inside the test study area (helpers.STUDY_AREA)."""
+    return (75.5005 + 0.001 * ((i * 37) % 200), 13.2005 + 0.001 * ((i * 91) % 200))
+
+
+def _inside(point, polygons, buffer_deg=0.0):
+    """True if the point is inside any polygon's bounding box, grown by buffer_deg."""
+    lon, lat = point
+    for polygon in polygons:
+        ring = polygon[0]
+        lons = [p[0] for p in ring]
+        lats = [p[1] for p in ring]
+        if (min(lons) - buffer_deg <= lon <= max(lons) + buffer_deg
+                and min(lats) - buffer_deg <= lat <= max(lats) + buffer_deg):
+            return True
+    return False
+
+
 class FakeSentinel:
     """Offline stand-in for the Earth Engine functions in sentinel.py.
 
-    The fake study area is a simulated WorldCover map of `universe_size` pixels. Pixel i has
-    the class from worldcover_for_point(i, n) if set, otherwise class_for_point(i, n), and
-    None means no WorldCover class. stratified_sample draws up to points_per_class pixels from
-    each class, like Earth Engine does, and the satellite profile of each training point
-    follows its class, so training data is realistic. Set nan_points to make points have no
-    satellite data, and set the *_error attributes to make calls fail.
-    """
+    The fake study area has `universe_size` simulated pixels at fixed spots. Pixel i has the
+    class from worldcover_for_point(i, n) if set, otherwise class_for_point(i, n); None means
+    no WorldCover class. Sampling, pixel counts and labels all read the same pixels, so a point
+    keeps the same class everywhere. The satellite profile of a point follows its class.
 
-    UNIVERSE_OFFSET = (1.0, 1.0)   # training points sit away from inference points
+    Set nan_points to make points have no satellite data, and set the *_error attributes to
+    make calls fail. cells / exclude restrict sampling the same way Earth Engine does.
+    """
 
     def __init__(self):
         self.rng = np.random.default_rng(7)
@@ -45,47 +64,63 @@ class FakeSentinel:
         self.scene_counts_error = None
         self.scene_counts_result = [30] * 12   # scenes per month that pass the filters
         self.class_for_point = lambda i, n: "tree_cover" if i < int(n * 0.7) else "permanent_water"
-        self.worldcover_for_point = None   # optional override: f(i, n) -> label or None
+        self.worldcover_for_point = None       # optional override: f(i, n) -> label or None
         self.universe_size = 200
-        self.label_of_point = {}           # training point -> class, filled by stratified_sample
 
-    def _pixel_class(self, i):
+    # --- the simulated map ----------------------------------------------------------------
+
+    def _universe(self):
         n = self.universe_size
-        if self.worldcover_for_point is not None:
-            return self.worldcover_for_point(i, n)
-        return self.class_for_point(i, n)
+        pixels = []
+        for i in range(n):
+            if self.worldcover_for_point is not None:
+                label = self.worldcover_for_point(i, n)
+            else:
+                label = self.class_for_point(i, n)
+            pixels.append((_pixel_xy(i), label))
+        return pixels
 
-    def sample_points(self, geojson, n_points=200, seed=42):
+    def _region_pixels(self, cells=None, exclude=None):
+        buffer_deg = config.HOLDOUT_BUFFER_M / 111000.0
+        pixels = []
+        for point, label in self._universe():
+            if cells is not None and not _inside(point, cells):
+                continue
+            if exclude and _inside(point, exclude, buffer_deg):
+                continue
+            pixels.append((point, label))
+        return pixels
+
+    # --- functions that replace the Earth Engine calls ------------------------------------
+
+    def sample_points(self, geojson, n_points=200, seed=42, cells=None):
         self.sample_calls += 1
         if self.sample_error is not None:
             raise self.sample_error
+        if cells is not None:
+            # Uniform random points inside the given cells: the first n pixels in that area.
+            inside = [point for point, _ in self._region_pixels(cells=cells)]
+            return inside[:n_points]
         return [(75.6 + i * 1e-4, 13.3 + i * 1e-4) for i in range(n_points)]
 
-    def stratified_sample(self, geojson, points_per_class=5, seed=42):
+    def stratified_sample(self, geojson, points_per_class=5, seed=42, cells=None, exclude=None):
         self.stratified_calls += 1
         if self.stratified_error is not None:
             raise self.stratified_error
-        from carbonscope_ml.landcover.classes import WORLDCOVER_CLASSES
         pixels = {name: [] for name in WORLDCOVER_CLASSES.values()}
-        for i in range(self.universe_size):
-            label = self._pixel_class(i)
+        for point, label in self._region_pixels(cells=cells, exclude=exclude):
             if label in pixels:
-                pixels[label].append(i)
+                pixels[label].append(point)
         points, labels = [], []
-        dlon, dlat = self.UNIVERSE_OFFSET
-        for name, indexes in pixels.items():
-            for i in indexes[:points_per_class]:
-                point = (75.6 + dlon + i * 1e-4, 13.3 + dlat + i * 1e-4)
-                self.label_of_point[point] = name
+        for name, candidates in pixels.items():
+            for point in candidates[:points_per_class]:
                 points.append(point)
                 labels.append(name)
         return points, labels
 
-    def worldcover_pixel_counts(self, geojson):
-        from carbonscope_ml.landcover.classes import WORLDCOVER_CLASSES
+    def worldcover_pixel_counts(self, geojson, cells=None, exclude=None):
         counts = {name: 0 for name in WORLDCOVER_CLASSES.values()}
-        for i in range(self.universe_size):
-            label = self._pixel_class(i)
+        for _point, label in self._region_pixels(cells=cells, exclude=exclude):
             if label in counts:
                 counts[label] += 1
         return counts
@@ -94,8 +129,10 @@ class FakeSentinel:
         self.series_calls += 1
         if self.series_error is not None:
             raise self.series_error
+        mapping = dict(self._universe())
         n = len(points)
-        names = [self.label_of_point.get(p, self.class_for_point(i, n)) for i, p in enumerate(points)]
+        names = [mapping[p] if p in mapping else self.class_for_point(i, n)
+                 for i, p in enumerate(points)]
         series = monthly_series(names, self.rng, nan_rows=self.nan_points)
         series["features_returned"] = n   # the fake always returns one feature per point
         return series
@@ -108,10 +145,17 @@ class FakeSentinel:
     def worldcover_labels(self, points):
         if self.labels_error is not None:
             raise self.labels_error
+        mapping = dict(self._universe())
         n = len(points)
-        if self.worldcover_for_point is not None:
-            return [self.worldcover_for_point(i, n) for i in range(n)]
-        return [self.class_for_point(i, n) for i in range(n)]
+        out = []
+        for i, p in enumerate(points):
+            if p in mapping:
+                out.append(mapping[p])
+            elif self.worldcover_for_point is not None:
+                out.append(self.worldcover_for_point(i, n))
+            else:
+                out.append(self.class_for_point(i, n))
+        return out
 
 
 @pytest.fixture

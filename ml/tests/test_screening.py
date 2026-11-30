@@ -3,6 +3,7 @@ import logging
 
 import pytest
 
+from carbonscope_ml import config
 from carbonscope_ml import (
     EarthEngineError,
     FeatureMismatchError,
@@ -152,7 +153,7 @@ def test_model_with_other_features_is_reported_as_feature_mismatch(fake_sentinel
     import joblib
     from carbonscope_ml.landcover.features import FEATURE_NAMES
     bad = tmp_path / "other.joblib"
-    joblib.dump({"format_version": 1, "model": None, "feature_names": list(reversed(FEATURE_NAMES)),
+    joblib.dump({"format_version": config.MODEL_FORMAT_VERSION, "model": None, "feature_names": list(reversed(FEATURE_NAMES)),
                  "classes": [], "metadata": {}}, bad)
     with pytest.raises(FeatureMismatchError):
         screen_land(PARCEL, n_points=40, model_path=bad)

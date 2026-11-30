@@ -155,7 +155,10 @@ Green never means eligible or certain to receive credits. The result always incl
 |---|---|
 | `sentinel.py` | The only Earth Engine code. Stratified WorldCover training samples, random inference points, Sentinel-2 monthly NDVI/NDWI with cloud masking, WorldCover labels |
 | `features.py` | NDVI, NDWI, monthly summaries, trend slope, `build_feature_matrix()` (used by training and inference) |
-| `train.py` | Training-data validation and Random Forest training |
+| `train.py` | Training-data validation, class-share sample weights (`prior_weights`) and Random Forest training |
+| `split.py` | Spatial block split for the holdout evaluation (seeded; held-out blocks, training buffer) |
+| `metrics.py` | Overall accuracy, balanced accuracy, macro F1, per-class precision/recall/F1, confusion matrix, majority baseline |
+| `holdout.py` | Holdout evaluation against WorldCover: JSON report and Markdown summary |
 | `evaluate.py` | Accuracy, Macro-F1, and per-class precision, recall and F1 |
 | `predict.py` | Save and load the model bundle, feature-order check, prediction |
 | `pipeline.py` | End-to-end training command with a report |
@@ -282,6 +285,41 @@ Absent classes are not an error. They are listed in `classes_absent_from_study_a
 
 A class that is present but has too few usable points stops training, and the error shows the table.
 
+### How the training rows are weighted
+
+The stratified sample has the same number of points for every class, so on its own it would tell the model that rare classes are as common as abundant ones. The land-cover shares reported for a parcel would then be inflated for rare classes. To prevent this, every training row is weighted by its class: the class's WorldCover pixel count in the area divided by its number of usable rows. Each class then carries its real share of the study area. The forest is not also class-balanced, so the weights are the only adjustment (`class_weight=None`, recorded in the bundle under `weighting`).
+
+**Models trained before this change must be retrained.** Their parcel shares used equal class priors.
+
+### Holdout evaluation (the measured accuracy)
+
+The evaluation answers one question: how well does the model agree with WorldCover on areas it has not seen? It is run separately from training:
+
+```bash
+python -m carbonscope_ml.landcover.holdout --aoi karnataka-study-area.geojson --year 2024 --n-points 500 --report data/holdout_evaluation.json
+```
+
+It writes `data/holdout_evaluation.json` (all numbers) and `data/holdout_evaluation.md` (a readable summary), and prints the summary.
+
+How the split works:
+
+- The study area's bounding box is cut into `HOLDOUT_GRID` x `HOLDOUT_GRID` blocks (6 x 6). A seeded random 20% of the blocks are held out (`HOLDOUT_FRACTION`). The same seed always gives the same blocks.
+- A model is trained only on points outside the held-out blocks, with `HOLDOUT_BUFFER_M` (2 km) kept clear of every held-out block. No training point is inside a held-out block or its buffer. The run checks this in the tests.
+- Two held-out sets are scored:
+  - **natural**: uniform random points in the held-out blocks. Its class shares match the area, so its overall accuracy describes the area.
+  - **stratified**: up to half the per-class quota of WorldCover pixels per class. It is balanced, so rare classes have enough points to score, but its overall accuracy does not describe the area. Use balanced accuracy and per-class scores with it.
+- A baseline that always predicts the most common training class is reported next to each set, so an accuracy number can be judged against what doing nothing would score.
+
+What the report contains: overall accuracy, balanced accuracy, macro F1, per-class precision, recall, F1 and support, the confusion matrix, the land-cover share comparison (the WorldCover share and the predicted share of each class on the natural holdout, with a total variation distance; this is what a parcel result reports), the classes absent from the study area, the training area and the held-out blocks, and warnings. Classes with fewer than `EVAL_MIN_SUPPORT` (5) reference points are flagged as unreliable.
+
+**What the numbers mean.** They measure agreement with ESA WorldCover 2021, which is a weak label and not field-verified. They do not measure accuracy against real-world land cover. The satellite features are from the year given with `--year` (2024 by default), so part of any disagreement comes from land-cover change between 2021 and 2024. The summary repeats both points.
+
+**Land-cover shares.** A parcel's shares are counts of hard predictions on random points. Where classes overlap, hard counts can be biased toward the most common class: on a synthetic check with overlapping classes, a 90% tree parcel was reported as 98% even with the area weights. The share comparison in the holdout report measures this bias on real data. Until that report shows small differences, treat the parcel shares as rough estimates.
+
+**Known limits of this split.** A single seeded split gives a single estimate. Repeat with other `--seed` values to see how much the numbers move. Points near the edge of a held-out block can still look like points on the other side, although the buffer reduces this. The saved production model is trained on the whole study area, so these numbers describe the holdout model, not the saved one.
+
+Hand-checked points (`--checked`) are still evaluated by the training pipeline, but they are not spatially separated from training points. Treat those numbers as a quick check, and use the holdout report for the measured accuracy.
+
 To make the study area bigger, redraw `area.geojson` to cover a larger part of the same region. Choose an area that contains the classes that are too small, for example a wider area around the reservoirs or coastal wetlands. Re-run `--diagnose` first to confirm that `available` reaches at least 5 for each class you need.
 
 The same report is written to the log during training. If no point has complete features, training stops and the error includes the same report. Nothing is filled in to get around it.
@@ -312,9 +350,11 @@ Loading (`predict.load_bundle`) fails with a clear error if the file is missing,
 
 Models trained before version 0.2.0 do not have this bundle format and must be retrained.
 
+Bundle format version 2 adds the class-share weights. Version 1 bundles are refused with a "Retrain the model" message on purpose: their parcel shares were computed with equal class priors.
+
 ## Evaluation
 
-The pipeline reports accuracy, Macro-F1, and per-class precision, recall, F1 and support, using the hand-checked points. Classes that appear in the checked points but not in training are listed as `classes_unseen_in_training`. The report does not invent numbers: if there is no checked CSV, the evaluation is `null`.
+The measured accuracy comes from the spatial holdout evaluation (see "Holdout evaluation" under Training). The training pipeline also scores the hand-checked CSV when one is given. Those numbers are reported as `evaluation` in the saved metadata, with `classes_unseen_in_training` for classes that appear in the checked points but not in training. The report does not invent numbers: if there is no checked CSV, `evaluation` is `null`.
 
 ## Tests
 
@@ -385,7 +425,9 @@ The team also needs to decide these items:
 ## Known limitations
 
 - The live Earth Engine path was not run in the development environment, because it has no credentials. Run the live tests on a machine with access before relying on the results.
-- The land-cover model is trained on ESA WorldCover 2021 labels and used with later satellite years. It has not been checked against field data unless hand-checked points are supplied.
+- The land-cover model is trained on ESA WorldCover 2021 labels and used with later satellite years. It has not been checked against field data unless hand-checked points are supplied. The holdout evaluation measures agreement with WorldCover, not real-world accuracy.
+- Training points are weighted to the study area's class shares. If a class has very few pixels in the area, its weight per point is large and its recall may still be low; check the per-class scores in the holdout report.
+- A class absent from the training area cannot be predicted, so a parcel with that land type can be misclassified. The wetland screening check depends on `herbaceous_wetland`; see the warnings in the training report.
 - The model is trained on a class-balanced sample, so its class probabilities are not the real-world class shares. Parcel shares come from uniform random points in the parcel and are shares of sample points, not an exact area measurement.
 - The number of training points is about `--n-points`, not exactly. Classes with few pixels in the study area contribute fewer points.
 - Only the methodology checks in `rules/checks.py` are implemented. Most BM FR05.002 requirements depend on documents not in this repository.
@@ -406,6 +448,9 @@ The team also needs to decide these items:
 - Earth Engine drops a sample point when any of its bands is masked. Masked months are now marked before sampling and read back as NaN, so one cloudy month no longer removes a whole point.
 - Satellite scenes are limited to the sample points' area, and the Sentinel-2 values are scaled without a second offset.
 - Added the `--diagnose` command and the satellite diagnostics in the report and in the error for empty training data.
+- Training rows are weighted to the study area's class shares. Earlier models used equal class priors (stratified sample plus `class_weight="balanced"`), which inflated the parcel shares for rare classes. **Retrain any model trained before this change.**
+- Added the spatial holdout evaluation (`landcover/holdout.py`): held-out blocks, a training buffer, and scores against WorldCover with JSON and Markdown reports.
+- Earth Engine helpers accept held-out blocks (`cells`) and an exclusion zone (`exclude`), used only by the holdout evaluation. Calls without them are unchanged.
 - Training points are now chosen per WorldCover class (stratified sampling) instead of uniform random points, so rare classes such as `herbaceous_wetland` can reach the minimum. The minimum of 5 points per class is unchanged. Parcel screening still uses uniform random points.
 - The report and the error messages show the sample count for every class, and absent classes are named.
 

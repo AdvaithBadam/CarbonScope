@@ -38,9 +38,15 @@ WORLDCOVER_YEAR = 2021                  # v200 is a 2021 map; features use DEFAU
 
 # ---- Training -----------------------------------------------------------------------
 RANDOM_STATE = 42
-MIN_POINTS_PER_CLASS = 5                # TEAM CONFIRM
+MIN_POINTS_PER_CLASS = 5
+
+# ---- Holdout evaluation (spatial split, scored against WorldCover) -------------------------
+HOLDOUT_GRID = 6            # the study area is cut into HOLDOUT_GRID x HOLDOUT_GRID square blocks
+HOLDOUT_FRACTION = 0.2      # share of blocks held out for evaluation; the rest are for training
+HOLDOUT_BUFFER_M = 2000     # training points stay at least this far from held-out blocks
+EVAL_MIN_SUPPORT = 5        # a holdout class with fewer reference points is flagged as low support                # TEAM CONFIRM
 MIN_CLASSES = 2
-MODEL_FORMAT_VERSION = 1
+MODEL_FORMAT_VERSION = 2   # 2: class-share sample weights; version 1 models must be retrained
 
 # ---- Trend analysis -----------------------------------------------------------------
 # A yearly slope above this value counts as increasing; below its negative, decreasing. TEAM CONFIRM.

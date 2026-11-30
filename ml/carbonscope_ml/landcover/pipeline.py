@@ -39,7 +39,7 @@ from .diagnostics import class_table, describe_series, format_class_table, forma
 from .evaluate import evaluate
 from .features import FEATURE_NAMES, build_feature_matrix
 from .predict import DEFAULT_MODEL_PATH, save_bundle
-from .train import VALID_LABELS, train_model, validate_training_data
+from .train import VALID_LABELS, prior_weights, train_model, validate_training_data
 
 logger = logging.getLogger(__name__)
 
@@ -74,15 +74,52 @@ def samples_per_class(n_points):
     return max(config.MIN_POINTS_PER_CLASS, n_points // len(WORLDCOVER_CLASSES))
 
 
-def _training_sample(aoi_geojson, n_points, seed):
+def _training_sample(aoi_geojson, n_points, seed, exclude=None):
     """Stratified sample plus the exact WorldCover pixel count per class in the area.
 
+    exclude: optional held-out blocks; training points stay clear of them.
     Returns (points per class requested, points, WorldCover class of each point, pixel counts).
     """
     per_class = samples_per_class(n_points)
-    available = sentinel.worldcover_pixel_counts(aoi_geojson)
-    points, labels = sentinel.stratified_sample(aoi_geojson, points_per_class=per_class, seed=seed)
+    available = sentinel.worldcover_pixel_counts(aoi_geojson, exclude=exclude)
+    points, labels = sentinel.stratified_sample(aoi_geojson, points_per_class=per_class, seed=seed,
+                                                exclude=exclude)
     return per_class, points, labels, available
+
+
+def collect_training_rows(aoi_geojson, year, n_points, seed, exclude=None):
+    """Stratified training sample with satellite features, plus the per-class table.
+
+    Raises TrainingDataError when the area has no pixels or no point has complete features.
+    Returns a dict with: per_class, points, labels, X (features), keep (rows with a class),
+    available (pixel counts), table (per-class counts), diag (satellite diagnostics).
+    """
+    per_class, points, labels, available = _training_sample(aoi_geojson, n_points, seed, exclude)
+    if not points:
+        raise TrainingDataError(
+            "No land-cover pixels were found in this study area.\n"
+            + format_class_table(class_table(per_class, [], [], available=available))
+        )
+
+    series = sentinel.point_index_series(points, year)
+    X = build_feature_matrix(series)
+    keep, diag = _training_diagnostics(points, series, X, labels)
+    complete_labels = [labels[i] for i in keep if np.isfinite(X[i]).all()]
+    table = class_table(per_class, labels, complete_labels, available=available)
+    logger.info("%s\n%s", format_report(diag), format_class_table(table))
+
+    if diag["points_complete"] == 0:
+        try:
+            scenes = sentinel.scene_counts(points, year)
+        except EarthEngineError as exc:
+            scenes = None
+            logger.warning("Scene counts could not be read: %s", exc)
+        raise TrainingDataError(
+            "No training rows have complete satellite features.\n"
+            + format_report(diag, scenes) + "\n" + format_class_table(table)
+        )
+    return {"per_class": per_class, "points": points, "labels": labels, "X": X, "keep": keep,
+            "available": available, "table": table, "diag": diag}
 
 
 def _training_diagnostics(points, series, X, labels):
@@ -121,38 +158,19 @@ def run_pipeline(aoi_geojson, year=config.DEFAULT_YEAR, n_points=config.DEFAULT_
         raise ValueError(f"year must be from {config.MIN_YEAR} to {config.MAX_YEAR}")
     aoi_bbox = geojson_bbox(aoi_geojson)
 
-    per_class, points, labels, available = _training_sample(aoi_geojson, n_points, seed)
-    if not points:
-        raise TrainingDataError(
-            "No land-cover pixels were found in this study area.\n"
-            + format_class_table(class_table(per_class, [], [], available=available))
-        )
-
-    series = sentinel.point_index_series(points, year)
-    X = build_feature_matrix(series)
-    keep, diag = _training_diagnostics(points, series, X, labels)
-    complete_labels = [labels[i] for i in keep if np.isfinite(X[i]).all()]
-    table = class_table(per_class, labels, complete_labels, available=available)
-    logger.info("%s\n%s", format_report(diag), format_class_table(table))
-
-    if diag["points_complete"] == 0:
-        try:
-            scenes = sentinel.scene_counts(points, year)
-        except EarthEngineError as exc:
-            scenes = None
-            logger.warning("Scene counts could not be read: %s", exc)
-        raise TrainingDataError(
-            "No training rows have complete satellite features.\n"
-            + format_report(diag, scenes) + "\n" + format_class_table(table)
-        )
+    rows = collect_training_rows(aoi_geojson, year, n_points, seed)
+    per_class, points, labels = rows["per_class"], rows["points"], rows["labels"]
+    available, table, keep, diag = rows["available"], rows["table"], rows["keep"], rows["diag"]
 
     try:
         X_train, y_train, class_counts = validate_training_data(
-            X[keep], [labels[i] for i in keep]
+            rows["X"][keep], [labels[i] for i in keep]
         )
     except TrainingDataError as exc:
         raise TrainingDataError(f"{exc}\n{format_class_table(table)}") from exc
-    model = train_model(X_train, y_train, random_state=seed)
+    weights = prior_weights(y_train, available)
+    model = train_model(X_train, y_train, random_state=seed, sample_weight=weights)
+    weight_per_class = {name: round(available[name] / count, 4) for name, count in class_counts.items()}
 
     evaluation, evaluation_labels, unseen = None, "none (no checked CSV given)", []
     if checked_csv:
@@ -181,6 +199,12 @@ def run_pipeline(aoi_geojson, year=config.DEFAULT_YEAR, n_points=config.DEFAULT_
             "method": "stratified by WorldCover class (Earth Engine stratifiedSample)",
             "points_per_class_requested": per_class,
             "seed": seed,
+        },
+        "weighting": {
+            "method": "area prior: each training row of a class carries weight "
+                      "(WorldCover pixels of the class) / (usable rows of the class)",
+            "class_weight": "none (sample weights used instead)",
+            "weight_per_class": weight_per_class,
         },
         "feature_names": list(FEATURE_NAMES),
         "random_state": seed,

@@ -148,16 +148,35 @@ def build_index_stack(ee, year, region=None):
     return ee.Image.cat(bands).unmask(MISSING_INDEX_VALUE)
 
 
-def sample_points(geojson, n_points=config.DEFAULT_POINTS, seed=config.RANDOM_STATE):
+def _region(ee, geojson, cells=None, exclude=None):
+    """The area to sample from, as an Earth Engine geometry.
+
+    cells: optional list of polygon coordinate lists; the area is limited to them (held-out blocks).
+    exclude: optional list of polygon coordinate lists; the area keeps HOLDOUT_BUFFER_M metres
+    away from them (training points stay clear of the held-out blocks).
+    """
+    geometry = geojson["geometry"] if geojson.get("type") == "Feature" else geojson
+    region = ee.Geometry(geometry)
+    if cells is not None:
+        if not cells:
+            raise ValueError("cells must not be empty")
+        region = region.intersection(ee.Geometry.MultiPolygon(cells), 1)
+    if exclude:
+        region = region.difference(
+            ee.Geometry.MultiPolygon(exclude).buffer(config.HOLDOUT_BUFFER_M), 1
+        )
+    return region
+
+
+def sample_points(geojson, n_points=config.DEFAULT_POINTS, seed=config.RANDOM_STATE, cells=None):
     """Random (lon, lat) points inside the study area.
 
     geojson: a GeoJSON Feature or Polygon geometry dict. May return fewer points than requested
     for very small areas; callers should use len(result).
     """
     ee = get_ee()
-    geometry = geojson["geometry"] if geojson.get("type") == "Feature" else geojson
     try:
-        region = ee.Geometry(geometry)
+        region = _region(ee, geojson, cells)
         collection = ee.FeatureCollection.randomPoints(region=region, points=n_points, seed=seed)
         features = collection.getInfo()["features"]
     except Exception as exc:
@@ -165,7 +184,8 @@ def sample_points(geojson, n_points=config.DEFAULT_POINTS, seed=config.RANDOM_ST
     return [tuple(f["geometry"]["coordinates"]) for f in features]
 
 
-def stratified_sample(geojson, points_per_class=config.MIN_POINTS_PER_CLASS, seed=config.RANDOM_STATE):
+def stratified_sample(geojson, points_per_class=config.MIN_POINTS_PER_CLASS, seed=config.RANDOM_STATE,
+                      cells=None, exclude=None):
     """Pixel centres for each WorldCover class in the study area, up to points_per_class each.
 
     Earth Engine draws the pixels per class from the WorldCover map, so rare classes are not
@@ -175,10 +195,9 @@ def stratified_sample(geojson, points_per_class=config.MIN_POINTS_PER_CLASS, see
     Returns (points, labels): points are (lon, lat) tuples, labels are WorldCover class names.
     """
     ee = get_ee()
-    geometry = geojson["geometry"] if geojson.get("type") == "Feature" else geojson
     codes = list(WORLDCOVER_CLASSES.keys())
     try:
-        region = ee.Geometry(geometry)
+        region = _region(ee, geojson, cells, exclude)
         land_cover = (
             ee.ImageCollection(config.WORLDCOVER_COLLECTION)
             .filterBounds(region)
@@ -213,7 +232,7 @@ def stratified_sample(geojson, points_per_class=config.MIN_POINTS_PER_CLASS, see
     return points, labels
 
 
-def worldcover_pixel_counts(geojson):
+def worldcover_pixel_counts(geojson, cells=None, exclude=None):
     """Exact number of WorldCover pixels of each class in the study area (2021 map).
 
     A count of 0 means the class is absent from the area. This is a full count of the pixels,
@@ -221,9 +240,8 @@ def worldcover_pixel_counts(geojson):
     Returns {class name: pixel count} for every WorldCover class.
     """
     ee = get_ee()
-    geometry = geojson["geometry"] if geojson.get("type") == "Feature" else geojson
     try:
-        region = ee.Geometry(geometry)
+        region = _region(ee, geojson, cells, exclude)
         land_cover = (
             ee.ImageCollection(config.WORLDCOVER_COLLECTION)
             .filterBounds(region)
