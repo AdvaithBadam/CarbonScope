@@ -65,15 +65,17 @@ def test_cloud_mask_uses_the_scl_band_and_every_bad_class(fake_ee):
     assert tested == list(config.SCL_BAD_CLASSES)
 
 
-def test_reflectance_offset_is_read_from_the_image_and_applied(fake_ee):
+def test_reflectance_is_scaled_without_a_second_offset(fake_ee):
+    """HARMONIZED already shifts newer scenes to the older value range, so no BOA offset is added.
+    Adding it again would subtract 0.1 from every reflectance in 2022 and later."""
     image = mock.MagicMock(name="image")
     sentinel._cloud_free_reflectance(fake_ee, image)
-    image.propertyNames.return_value.contains.assert_called_with("BOA_ADD_OFFSET")
-    image.get.assert_any_call("BOA_ADD_OFFSET")
+    image.propertyNames.assert_not_called()
+    image.get.assert_not_called()
     image.select.assert_any_call(list(config.S2_BANDS))
     bands = image.select.return_value
-    bands.add.assert_called_once()
-    bands.add.return_value.divide.assert_called_with(10000)
+    bands.add.assert_not_called()
+    bands.divide.assert_called_once_with(10000)
 
 
 def test_empty_month_falls_back_to_a_fully_masked_image(fake_ee):

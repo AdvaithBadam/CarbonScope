@@ -34,6 +34,8 @@ class FakeSentinel:
         self.sample_error = None
         self.series_error = None
         self.labels_error = None
+        self.scene_counts_error = None
+        self.scene_counts_result = [30] * 12   # scenes per month that pass the filters
         self.class_for_point = lambda i, n: "tree_cover" if i < int(n * 0.7) else "permanent_water"
         self.worldcover_for_point = None   # optional override: f(i, n) -> label or None
 
@@ -49,7 +51,14 @@ class FakeSentinel:
             raise self.series_error
         n = len(points)
         names = [self.class_for_point(i, n) for i in range(n)]
-        return monthly_series(names, self.rng, nan_rows=self.nan_points)
+        series = monthly_series(names, self.rng, nan_rows=self.nan_points)
+        series["features_returned"] = n   # the fake always returns one feature per point
+        return series
+
+    def scene_counts(self, points, year):
+        if self.scene_counts_error is not None:
+            raise self.scene_counts_error
+        return list(self.scene_counts_result)
 
     def worldcover_labels(self, points):
         if self.labels_error is not None:
@@ -66,6 +75,7 @@ def fake_sentinel(monkeypatch):
     monkeypatch.setattr(sentinel, "sample_points", fake.sample_points)
     monkeypatch.setattr(sentinel, "point_index_series", fake.point_index_series)
     monkeypatch.setattr(sentinel, "worldcover_labels", fake.worldcover_labels)
+    monkeypatch.setattr(sentinel, "scene_counts", fake.scene_counts)
     return fake
 
 

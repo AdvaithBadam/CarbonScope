@@ -42,6 +42,8 @@ def test_random_points_fall_inside_the_area(live_ee_enabled):
 def test_monthly_series_has_the_expected_shape_and_values(live_ee_enabled):
     points = sentinel.sample_points(SMALL_AREA, n_points=10, seed=1)
     series = sentinel.point_index_series(points, 2024)
+    # Earth Engine must return every sample point, even where some months are masked
+    assert series["features_returned"] == len(points)
     assert series["ndvi"].shape == (len(points), 12)
     assert series["ndwi"].shape == (len(points), 12)
     valid = series["ndvi"][~np.isnan(series["ndvi"])]

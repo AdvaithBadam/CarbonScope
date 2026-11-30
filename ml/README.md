@@ -165,8 +165,10 @@ Green never means eligible or certain to receive credits. The result always incl
 
 - Collection: `COPERNICUS/S2_SR_HARMONIZED`, calendar year, scenes under 20% cloud.
 - Cloud mask: SCL classes 0, 1, 3, 8, 9 and 10 (no data, saturated, cloud shadow, cloud, cirrus) are removed.
-- Offset: `BOA_ADD_OFFSET` is added before dividing by 10000, so NDVI and NDWI use the correct reflectance.
+- Scaling: band values are divided by 10000. No BOA offset is added, because the HARMONIZED collection already shifts newer scenes into the same range as older ones.
+- Scenes: only scenes that overlap the sample points' area are used (`filterBounds`), so each monthly median covers a small set of scenes.
 - Composite: one median per calendar month. A month with no usable scene is fully masked, so it returns NaN instead of failing the request.
+- Masked months are filled with the marker −2 before sampling, because Earth Engine drops a sample point whose any band is masked. The marker is turned back into NaN after sampling. Missing months are never filled with a value.
 - Indices: NDVI = (B8 − B4)/(B8 + B4); NDWI = (B3 − B8)/(B3 + B8). Scale 10 m.
 - Labels: `ESA/WorldCover/v200` is an ImageCollection of tiles. The module keeps the tiles that touch the sample points (`filterBounds`), joins them with `mosaic()`, and reads the `Map` band. This is a 2021 map used with later satellite years. The training report records this.
 
@@ -229,6 +231,22 @@ Training uses random points in a study area and ESA WorldCover as the labels (we
 ```bash
 python -m carbonscope_ml.landcover.pipeline --aoi area.geojson --year 2024 --n-points 500 --checked data/checked_points.csv --report data/last_report.json
 ```
+
+To see where satellite data is lost, without training or saving a model, run the same command with `--diagnose`:
+
+```bash
+python -m carbonscope_ml.landcover.pipeline --aoi area.geojson --year 2024 --n-points 500 --diagnose
+```
+
+It prints, for example:
+
+- points sampled, and how many sample values Earth Engine returned,
+- how many points have complete features, and why each discarded point was dropped (for example, "no NDVI value in any month" or "only one month with NDWI"),
+- valid NDVI and NDWI counts for each month,
+- Sentinel-2 scenes per month after the date, cloud and location filters,
+- a "Likely cause" line.
+
+The same report is written to the log during training. If no point has complete features, training stops and the error includes the same report. Nothing is filled in to get around it.
 
 Training stops with a clear error instead of training on bad data:
 
@@ -345,6 +363,9 @@ The team also needs to decide these items:
 - Added `pyproject.toml`, so the package can be installed with `pip install ./ml`.
 - Added the `CARBONSCOPE_MODEL_PATH` environment variable for the model location.
 - The training command creates the `--report` folder if it does not exist, and stops with a clear message when the `--checked` file is missing.
+- Earth Engine drops a sample point when any of its bands is masked. Masked months are now marked before sampling and read back as NaN, so one cloudy month no longer removes a whole point.
+- Satellite scenes are limited to the sample points' area, and the Sentinel-2 values are scaled without a second offset.
+- Added the `--diagnose` command and the satellite diagnostics in the report and in the error for empty training data.
 
 ## Status
 

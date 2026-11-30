@@ -21,6 +21,7 @@ The checked CSV has columns: lon,lat,label  (label = a WorldCover class name, e.
 import argparse
 import csv
 import json
+import logging
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -28,13 +29,16 @@ import numpy as np
 import sklearn
 
 from .. import config
-from ..errors import TrainingDataError
+from ..errors import EarthEngineError, TrainingDataError
 from ..geojson import geojson_bbox
 from . import sentinel
+from .diagnostics import describe_series, format_report
 from .evaluate import evaluate
 from .features import FEATURE_NAMES, build_feature_matrix
 from .predict import DEFAULT_MODEL_PATH, save_bundle
 from .train import VALID_LABELS, train_model, validate_training_data
+
+logger = logging.getLogger(__name__)
 
 
 def load_checked_points(csv_path):
@@ -80,6 +84,19 @@ def run_pipeline(aoi_geojson, year=config.DEFAULT_YEAR, n_points=config.DEFAULT_
     keep = [i for i, label in enumerate(weak_labels) if label is not None]
     if not keep:
         raise TrainingDataError("No points had a WorldCover label. Try a different area or year.")
+
+    keep, diag = _training_diagnostics(points, series, X, weak_labels)
+    logger.info("%s", format_report(diag))
+    if diag["points_complete"] == 0:
+        try:
+            scenes = sentinel.scene_counts(points, year)
+        except EarthEngineError as exc:
+            scenes = None
+            logger.warning("Scene counts could not be read: %s", exc)
+        raise TrainingDataError(
+            "No training rows have complete satellite features.\n" + format_report(diag, scenes)
+        )
+
     X_train, y_train, class_counts = validate_training_data(
         X[keep], [weak_labels[i] for i in keep]
     )
@@ -107,7 +124,7 @@ def run_pipeline(aoi_geojson, year=config.DEFAULT_YEAR, n_points=config.DEFAULT_
             "satellite": config.S2_COLLECTION,
             "max_cloud_percent": config.MAX_CLOUD_PERCENT,
             "cloud_mask": "SCL classes " + ", ".join(str(c) for c in config.SCL_BAD_CLASSES) + " removed",
-            "reflectance_offset": "BOA_ADD_OFFSET applied",
+            "reflectance_scaling": "band value / 10000; no BOA offset (HARMONIZED is already shifted)",
             "labels": config.WORLDCOVER_COLLECTION,
             "label_year_note": f"WorldCover is a {config.WORLDCOVER_YEAR} map used with {year} features",
         },
@@ -115,10 +132,43 @@ def run_pipeline(aoi_geojson, year=config.DEFAULT_YEAR, n_points=config.DEFAULT_
         "evaluation": evaluation,
         "evaluation_labels": evaluation_labels,
         "classes_unseen_in_training": unseen,
+        "satellite_diagnostics": diag,
     }
     model_file = save_bundle(model, metadata, model_path)
 
     return {**metadata, "model_path": str(model_file)}
+
+
+def _training_diagnostics(points, series, X, weak_labels):
+    """Indices of the points that have a WorldCover label, and the diagnostics for them."""
+    keep = [i for i, label in enumerate(weak_labels) if label is not None]
+    idx = np.array(keep, dtype=int)
+    diag = describe_series(
+        {"ndvi": series["ndvi"][idx], "ndwi": series["ndwi"][idx]},
+        X[idx],
+        points_sampled=len(points),
+        features_returned=series.get("features_returned", len(points)),
+        points_without_label=len(points) - len(keep),
+    )
+    return keep, diag
+
+
+def diagnose(aoi_geojson, year=config.DEFAULT_YEAR, n_points=500, seed=config.RANDOM_STATE):
+    """Sample the study area and report where satellite data is lost. Trains nothing and saves nothing.
+
+    Returns (text, diagnostics, scene_counts).
+    """
+    if not config.MIN_YEAR <= year <= config.MAX_YEAR:
+        raise ValueError(f"year must be from {config.MIN_YEAR} to {config.MAX_YEAR}")
+    points = sentinel.sample_points(aoi_geojson, n_points=n_points, seed=seed)
+    if not points:
+        raise TrainingDataError("No sample points were returned for this study area.")
+    series = sentinel.point_index_series(points, year)
+    X = build_feature_matrix(series)
+    weak_labels = sentinel.worldcover_labels(points)
+    _keep, diag = _training_diagnostics(points, series, X, weak_labels)
+    scenes = sentinel.scene_counts(points, year)
+    return format_report(diag, scenes), diag, scenes
 
 
 def main(argv=None):
@@ -129,11 +179,18 @@ def main(argv=None):
     parser.add_argument("--checked", help="CSV of hand-checked points (lon,lat,label)")
     parser.add_argument("--model", default=str(DEFAULT_MODEL_PATH), help="where to save the model")
     parser.add_argument("--report", help="optional path to write the JSON report")
+    parser.add_argument("--diagnose", action="store_true",
+                        help="report where satellite data is lost; train and save nothing")
     args = parser.parse_args(argv)
+    logging.basicConfig(level=logging.INFO, format="%(message)s")
 
     if args.checked and not Path(args.checked).is_file():
         parser.error(f"checked CSV not found: {args.checked}")
     aoi = json.loads(Path(args.aoi).read_text(encoding="utf-8"))
+    if args.diagnose:
+        text, _diag, _scenes = diagnose(aoi, year=args.year, n_points=args.n_points)
+        print(text)
+        return None
     report = run_pipeline(
         aoi_geojson=aoi,
         year=args.year,

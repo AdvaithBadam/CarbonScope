@@ -7,12 +7,13 @@ How the satellite data is prepared:
 1. Sentinel-2 surface reflectance (COPERNICUS/S2_SR_HARMONIZED), calendar year, scenes with
    less than MAX_CLOUD_PERCENT cloud.
 2. Cloud, cloud-shadow, cirrus, no-data and saturated pixels are removed using the SCL band.
-3. Reflectance is recalculated with the BOA_ADD_OFFSET property (Sentinel-2 processing
-   baseline 04.00 and later), then divided by 10000.
-4. One median composite per calendar month. A month with no usable scene stays fully masked,
-   so its values come back as missing (NaN), not as an error.
+3. Reflectance is the band value divided by 10000. The HARMONIZED collection already shifts
+   newer scenes into the same range as older ones, so no further offset is added.
+4. One median composite per calendar month. A month with no usable scene stays fully masked.
 5. NDVI = (B8 - B4) / (B8 + B4) and NDWI = (B3 - B8) / (B3 + B8) for each month.
-6. Values are sampled at each point (10 m scale), and missing values stay NaN.
+6. Masked months are filled with MISSING_INDEX_VALUE before sampling, because Earth Engine
+   drops a whole sample point when any of its bands is masked. The value is turned back into
+   NaN after sampling. Missing months stay NaN; no value is invented.
 
 Setup on the machine that runs this (one time): `earthengine authenticate`, then either
 `earthengine set_project <project-id>` or set the environment variable EE_PROJECT.
@@ -25,6 +26,10 @@ from ..errors import EarthEngineError
 from .classes import WORLDCOVER_CLASSES
 
 _initialised = False
+
+# NDVI and NDWI always lie in [-1, 1]. Masked months are filled with this value before
+# sampling and are read back as NaN. Any value outside [-1, 1] is treated as missing too.
+MISSING_INDEX_VALUE = -2.0
 
 
 def get_ee():
@@ -59,19 +64,18 @@ def _feature_collection(ee, points):
 
 
 def _cloud_free_reflectance(ee, image):
-    """Mask unusable pixels with SCL, then apply the BOA offset and scale to 0..1 reflectance."""
+    """Mask unusable pixels with SCL, then scale to 0..1 reflectance.
+
+    No BOA_ADD_OFFSET is applied here. The HARMONIZED collection already shifts newer scenes
+    into the same value range as older ones, so adding the offset again would bias the result.
+    """
     scl = image.select(config.SCL_BAND)
     bad = None
     for code in config.SCL_BAD_CLASSES:
         test = scl.eq(code)
         bad = test if bad is None else bad.Or(test)
 
-    offset = ee.Number(ee.Algorithms.If(
-        image.propertyNames().contains("BOA_ADD_OFFSET"),
-        image.get("BOA_ADD_OFFSET"),
-        0,
-    ))
-    reflectance = image.select(list(config.S2_BANDS)).add(offset).divide(10000)
+    reflectance = image.select(list(config.S2_BANDS)).divide(10000)
     return reflectance.updateMask(bad.Not())
 
 
@@ -98,22 +102,47 @@ def _monthly_composite(ee, collection, year, month):
     ))
 
 
-def build_index_stack(ee, year):
-    """One image with 24 bands: ndvi_01..ndvi_12 and ndwi_01..ndwi_12 for the given year.
+REGION_PADDING_DEGREES = 0.01
 
-    Takes the ee module as an argument so tests can pass a mock.
+
+def _points_region(ee, points):
+    """A rectangle around the sample points. Used to keep only the scenes that cover them."""
+    lons = [lon for lon, _ in points]
+    lats = [lat for _, lat in points]
+    pad = REGION_PADDING_DEGREES
+    return ee.Geometry.Rectangle([min(lons) - pad, min(lats) - pad, max(lons) + pad, max(lats) + pad])
+
+
+def _scene_collection(ee, year, region=None):
+    """Sentinel-2 scenes for the calendar year with cloud below the limit.
+
+    With a region, only scenes that overlap it are kept. Without this, every monthly median
+    would be computed over all scenes in the world for that month.
     """
     collection = (
         ee.ImageCollection(config.S2_COLLECTION)
         .filterDate(f"{year}-01-01", f"{year + 1}-01-01")
         .filter(ee.Filter.lt("CLOUDY_PIXEL_PERCENTAGE", config.MAX_CLOUD_PERCENT))
     )
+    if region is not None:
+        collection = collection.filterBounds(region)
+    return collection
+
+
+def build_index_stack(ee, year, region=None):
+    """One image with 24 bands: ndvi_01..ndvi_12 and ndwi_01..ndwi_12 for the given year.
+
+    Takes the ee module as an argument so tests can pass a mock.
+    """
+    collection = _scene_collection(ee, year, region)
     bands = []
     for month in range(1, 13):
         composite = _monthly_composite(ee, collection, year, month)
         bands.append(composite.normalizedDifference(["B8", "B4"]).rename(f"ndvi_{month:02d}"))
         bands.append(composite.normalizedDifference(["B3", "B8"]).rename(f"ndwi_{month:02d}"))
-    return ee.Image.cat(bands)
+    # Earth Engine's sampleRegions drops the whole point if any band is masked there. Filling
+    # the masked months with a marker keeps every point; the marker is read back as NaN.
+    return ee.Image.cat(bands).unmask(MISSING_INDEX_VALUE)
 
 
 def sample_points(geojson, n_points=config.DEFAULT_POINTS, seed=config.RANDOM_STATE):
@@ -136,8 +165,10 @@ def sample_points(geojson, n_points=config.DEFAULT_POINTS, seed=config.RANDOM_ST
 def point_index_series(points, year):
     """Monthly NDVI and NDWI for each point over one calendar year.
 
-    Returns {"ndvi": array (n_points, 12), "ndwi": array (n_points, 12)}.
+    Returns {"ndvi": array (n_points, 12), "ndwi": array (n_points, 12), "features_returned": int}.
     NaN marks a month with no usable satellite data at that point.
+    features_returned is how many sample features Earth Engine sent back. If it is less than
+    len(points), some points were dropped by Earth Engine.
     """
     import numpy as np
 
@@ -145,11 +176,11 @@ def point_index_series(points, year):
     ndvi = np.full((n, 12), np.nan)
     ndwi = np.full((n, 12), np.nan)
     if n == 0:
-        return {"ndvi": ndvi, "ndwi": ndwi}
+        return {"ndvi": ndvi, "ndwi": ndwi, "features_returned": 0}
 
     ee = get_ee()
     try:
-        stack = build_index_stack(ee, year)
+        stack = build_index_stack(ee, year, region=_points_region(ee, points))
         sampled = stack.sampleRegions(
             collection=_feature_collection(ee, points),
             scale=config.SCALE_METERS,
@@ -163,13 +194,42 @@ def point_index_series(points, year):
         props = feature["properties"]
         i = props["idx"]
         for month in range(12):
-            value = props.get(f"ndvi_{month + 1:02d}")
-            if value is not None:
-                ndvi[i, month] = value
-            value = props.get(f"ndwi_{month + 1:02d}")
-            if value is not None:
-                ndwi[i, month] = value
-    return {"ndvi": ndvi, "ndwi": ndwi}
+            ndvi[i, month] = _index_value(props.get(f"ndvi_{month + 1:02d}"))
+            ndwi[i, month] = _index_value(props.get(f"ndwi_{month + 1:02d}"))
+    return {"ndvi": ndvi, "ndwi": ndwi, "features_returned": len(features)}
+
+
+def _index_value(value):
+    """A sampled NDVI or NDWI value, or NaN if the month had no usable data."""
+    if value is None:
+        return float("nan")
+    value = float(value)
+    if not -1.0 <= value <= 1.0:   # includes MISSING_INDEX_VALUE
+        return float("nan")
+    return value
+
+
+def scene_counts(points, year):
+    """Number of Sentinel-2 scenes per month that pass the date, cloud and location filters.
+
+    A diagnostic only: it is used to explain why training data is empty.
+    Returns a list of 12 integers, January first.
+    """
+    if not points:
+        return [0] * 12
+
+    ee = get_ee()
+    try:
+        region = _points_region(ee, points)
+        collection = _scene_collection(ee, year, region)
+        counts = []
+        for month in range(1, 13):
+            start = ee.Date.fromYMD(year, month, 1)
+            scenes = collection.filterDate(start, start.advance(1, "month"))
+            counts.append(int(scenes.size().getInfo()))
+    except Exception as exc:
+        raise EarthEngineError(f"Sentinel-2 scene count failed for {year}: {exc}") from exc
+    return counts
 
 
 def worldcover_labels(points):
