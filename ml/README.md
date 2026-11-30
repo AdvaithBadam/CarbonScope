@@ -49,8 +49,19 @@ Implemented and unit-tested offline (no Earth Engine needed):
 - NDVI/NDWI, monthly summaries, trend slope and trend words (`landcover/features.py`)
 - Random Forest training, saving, loading, prediction and evaluation (`train.py`, `predict.py`, `evaluate.py`)
 
-Not yet verified against live Earth Engine data (`landcover/sentinel.py`, used by `screen_land`).
-A trained model file must exist in `ml/models/` before `screen_land` works.
+- Training pipeline (`landcover/pipeline.py`): samples points, builds features, trains on WorldCover labels, evaluates on hand-checked points, saves the model, and writes a JSON report
+
+Not yet verified against live Earth Engine data (`landcover/sentinel.py`). A trained model file must exist in `ml/models/` before `screen_land` works.
+
+### Train the model
+
+Put your study area in a GeoJSON file (`area.geojson`) and your hand-checked points in a CSV with columns `lon,lat,label`, where `label` is one of the WorldCover names (for example `tree_cover`, `cropland`, `permanent_water`). Then run from `ml/`:
+
+```bash
+python -m carbonscope_ml.landcover.pipeline --aoi area.geojson --year 2024 --n-points 500 --checked data/checked_points.csv --report data/last_report.json
+```
+
+The model is saved to `ml/models/landcover_rf.joblib`. The report lists how many points were used, the class counts, and the accuracy and Macro-F1 on the hand-checked points.
 
 Run tests from the `ml/` folder:
 
