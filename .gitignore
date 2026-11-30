@@ -4,3 +4,5 @@ __pycache__/
 rag/data/vector_store/
 ml/data/
 ml/models/
+ml/build/
+ml/*.egg-info/

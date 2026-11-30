@@ -1,0 +1,19 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "carbonscope-ml"
+version = "0.2.0"
+description = "CarbonScope preliminary land-cover screening (ML module)"
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = [
+    "earthengine-api",
+    "numpy",
+    "scikit-learn",
+    "joblib",
+]
+
+[tool.setuptools.packages.find]
+include = ["carbonscope_ml*"]

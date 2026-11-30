@@ -11,6 +11,7 @@ A JSON copy of the metadata is written next to it (landcover_rf.metadata.json) s
 """
 
 import json
+import os
 from collections import Counter
 from pathlib import Path
 
@@ -21,8 +22,11 @@ from .. import config
 from ..errors import FeatureMismatchError, ModelFormatError, ModelNotAvailableError
 from .features import FEATURE_NAMES
 
+# Default: ml/models/landcover_rf.joblib next to the source code.
+# A regular (non-editable) install has no ml/ folder, so the backend can set the
+# CARBONSCOPE_MODEL_PATH environment variable to the trained model file instead.
 DEFAULT_MODEL_DIR = Path(__file__).resolve().parents[2] / "models"
-DEFAULT_MODEL_PATH = DEFAULT_MODEL_DIR / "landcover_rf.joblib"
+DEFAULT_MODEL_PATH = Path(os.environ.get("CARBONSCOPE_MODEL_PATH") or (DEFAULT_MODEL_DIR / "landcover_rf.joblib"))
 
 
 def metadata_path_for(model_path):

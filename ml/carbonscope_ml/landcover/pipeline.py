@@ -131,6 +131,8 @@ def main(argv=None):
     parser.add_argument("--report", help="optional path to write the JSON report")
     args = parser.parse_args(argv)
 
+    if args.checked and not Path(args.checked).is_file():
+        parser.error(f"checked CSV not found: {args.checked}")
     aoi = json.loads(Path(args.aoi).read_text(encoding="utf-8"))
     report = run_pipeline(
         aoi_geojson=aoi,
@@ -142,7 +144,9 @@ def main(argv=None):
     text = json.dumps(report, indent=2)
     print(text)
     if args.report:
-        Path(args.report).write_text(text, encoding="utf-8")
+        report_path = Path(args.report)
+        report_path.parent.mkdir(parents=True, exist_ok=True)
+        report_path.write_text(text, encoding="utf-8")
     return report
 
 

@@ -28,7 +28,7 @@ result = screen_land(geojson, year=2024, n_points=200)
 | `geojson` | required | A GeoJSON Feature or Polygon (see "Input") |
 | `year` | 2024 | Calendar year of satellite data, 2017 to 2025 |
 | `n_points` | 200 | Random sample points in the parcel, 20 to 1000 |
-| `model_path` | `ml/models/landcover_rf.joblib` | Trained model bundle |
+| `model_path` | `ml/models/landcover_rf.joblib`, or the path in the `CARBONSCOPE_MODEL_PATH` environment variable | Trained model bundle |
 
 `screen_parcel` is the earlier name and is kept as an alias.
 
@@ -137,6 +137,7 @@ Green never means eligible or certain to receive credits. The result always incl
 
 | Path | Responsibility |
 |---|---|
+| `pyproject.toml` | Package definition, used by `pip install ./ml` |
 | `carbonscope_ml/__init__.py` | Public exports |
 | `carbonscope_ml/screening.py` | `screen_land()`: runs all steps below in order and assembles the result |
 | `carbonscope_ml/geojson.py` | Parcel validation, area, bounding box |
@@ -177,12 +178,38 @@ For each sample point there are 8 features, always in this order:
 
 Mean, min and max come from the 12 monthly values. The slope is a straight-line fit, in change per year. Missing months are skipped. A point with no data at all gives NaN features and is not used.
 
+## Install
+
+Requires Python 3.11 or later. The offline tests were run on Python 3.11 and 3.13 in clean environments.
+
+Two ways to install, depending on who uses the module:
+
+**Working on the ML code (training, tests):** run from the `ml/` folder.
+
+```bash
+cd ml
+pip install -r requirements.txt
+```
+
+**Backend or any other project that only imports the module:**
+
+```bash
+pip install ./ml
+```
+
+A regular install copies the package into the Python environment. The trained model file is then not inside the installed package, so set its location explicitly:
+
+```bash
+export CARBONSCOPE_MODEL_PATH=/absolute/path/to/landcover_rf.joblib
+```
+
+Use `pip install -e ./ml` instead if the backend should use the model in `ml/models/` directly.
+
 ## Earth Engine setup
 
 Run once on the machine that runs the module:
 
 ```bash
-pip install -r requirements.txt
 earthengine authenticate
 earthengine set_project <your-project-id>
 ```
@@ -210,11 +237,11 @@ Training stops with a clear error instead of training on bad data:
 - fewer than 2 classes, or fewer than 5 points in any class,
 - any point with a year outside 2017 to 2025.
 
-The run uses a fixed random seed (42), so the same inputs give the same model.
+The run uses a fixed random seed (42), so the same inputs and the same Earth Engine data give the same model. Earth Engine data can change over time, so retrain only when the inputs change.
 
 ## Saved model and how it is loaded
 
-The model is saved to `ml/models/landcover_rf.joblib`. It is a bundle with:
+The model is saved to `ml/models/landcover_rf.joblib` by default. Use `--model <path>` on the command line, or `CARBONSCOPE_MODEL_PATH` when the backend loads it. The model is a bundle with:
 
 - `format_version` (1),
 - `model`: the fitted Random Forest,
@@ -315,7 +342,16 @@ The team also needs to decide these items:
 - The traffic light is also returned at the top level as `traffic_light`. `screening.flags` and `screening.notes` are kept.
 - The model file is a bundle (see "Saved model"). Models saved by earlier versions must be retrained.
 - Exceptions moved to `carbonscope_ml/errors.py`. The names are unchanged and still importable from `carbonscope_ml`.
+- Added `pyproject.toml`, so the package can be installed with `pip install ./ml`.
+- Added the `CARBONSCOPE_MODEL_PATH` environment variable for the model location.
+- The training command creates the `--report` folder if it does not exist, and stops with a clear message when the `--checked` file is missing.
 
 ## Status
 
-Implemented, tested offline, and ready for handover. The only open items are the live Earth Engine run and the team confirmations listed above.
+Implemented and tested offline. The offline tests pass in fresh environments on Python 3.11 and 3.13, and a regular install was checked from a copy of the package.
+
+Still open:
+
+- the live Earth Engine run (`tests/test_live_ee.py`), which needs credentials,
+- training the first model on real data, so `ml/models/landcover_rf.joblib` exists,
+- the team confirmations listed above.
