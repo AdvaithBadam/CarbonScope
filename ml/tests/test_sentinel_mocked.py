@@ -156,7 +156,9 @@ def test_sample_points_wraps_errors(monkeypatch, fake_ee):
 
 def test_worldcover_labels_map_codes_to_names_and_keep_unknown_as_none(monkeypatch, fake_ee):
     monkeypatch.setattr(sentinel, "get_ee", lambda: fake_ee)
-    fake_ee.Image.return_value.select.return_value.sampleRegions.return_value.getInfo.return_value = {
+    sampled = (fake_ee.ImageCollection.return_value.filterBounds.return_value
+               .mosaic.return_value.select.return_value.sampleRegions)
+    sampled.return_value.getInfo.return_value = {
         "features": [
             {"properties": {"idx": 0, "Map": 10}},    # tree_cover
             {"properties": {"idx": 1, "Map": 80}},    # permanent_water
@@ -165,6 +167,31 @@ def test_worldcover_labels_map_codes_to_names_and_keep_unknown_as_none(monkeypat
     }
     labels = sentinel.worldcover_labels([(1.0, 1.0), (1.1, 1.1), (1.2, 1.2)])
     assert labels == ["tree_cover", "permanent_water", None]
+
+
+def test_worldcover_is_read_as_a_mosaic_of_tiles_not_a_single_image(monkeypatch, fake_ee):
+    """WorldCover v200 is an ImageCollection. ee.Image() on it fails with
+    'Image.load: Asset ... is not an Image', so the code must never call ee.Image for it."""
+    monkeypatch.setattr(sentinel, "get_ee", lambda: fake_ee)
+    sentinel.worldcover_labels([(75.6, 13.3), (75.61, 13.31)])
+
+    fake_ee.ImageCollection.assert_called_once_with(config.WORLDCOVER_COLLECTION)
+    fake_ee.Image.assert_not_called()
+    fake_ee.Geometry.MultiPoint.assert_called_once_with([[75.6, 13.3], [75.61, 13.31]])
+    tiles = fake_ee.ImageCollection.return_value.filterBounds
+    tiles.assert_called_once_with(fake_ee.Geometry.MultiPoint.return_value)
+    tiles.return_value.mosaic.return_value.select.assert_called_once_with("Map")
+
+
+def test_worldcover_samples_the_map_band_at_each_point(monkeypatch, fake_ee):
+    monkeypatch.setattr(sentinel, "get_ee", lambda: fake_ee)
+    band = fake_ee.ImageCollection.return_value.filterBounds.return_value.mosaic.return_value.select.return_value
+    band.sampleRegions.return_value.getInfo.return_value = {"features": []}
+    sentinel.worldcover_labels([(75.6, 13.3)])
+    kwargs = band.sampleRegions.call_args.kwargs
+    assert kwargs["geometries"] is False
+    assert kwargs["scale"] == config.SCALE_METERS
+    assert kwargs["collection"] is fake_ee.FeatureCollection.return_value
 
 
 def test_worldcover_labels_with_no_points_make_no_call(monkeypatch):

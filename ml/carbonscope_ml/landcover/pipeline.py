@@ -108,7 +108,7 @@ def run_pipeline(aoi_geojson, year=config.DEFAULT_YEAR, n_points=config.DEFAULT_
             "max_cloud_percent": config.MAX_CLOUD_PERCENT,
             "cloud_mask": "SCL classes " + ", ".join(str(c) for c in config.SCL_BAD_CLASSES) + " removed",
             "reflectance_offset": "BOA_ADD_OFFSET applied",
-            "labels": config.WORLDCOVER_IMAGE,
+            "labels": config.WORLDCOVER_COLLECTION,
             "label_year_note": f"WorldCover is a {config.WORLDCOVER_YEAR} map used with {year} features",
         },
         "library_versions": {"scikit-learn": sklearn.__version__, "numpy": np.__version__},

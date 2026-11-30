@@ -32,7 +32,8 @@ SCL_BAD_CLASSES = (0, 1, 3, 8, 9, 10)
 MAX_CLOUD_PERCENT = 20                  # scene-level pre-filter (TEAM CONFIRM)
 SCALE_METERS = 10
 
-WORLDCOVER_IMAGE = "ESA/WorldCover/v200"
+# WorldCover is an ImageCollection of 3x3 degree tiles, not a single image.
+WORLDCOVER_COLLECTION = "ESA/WorldCover/v200"
 WORLDCOVER_YEAR = 2021                  # v200 is a 2021 map; features use DEFAULT_YEAR
 
 # ---- Training -----------------------------------------------------------------------

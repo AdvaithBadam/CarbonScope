@@ -180,7 +180,13 @@ def worldcover_labels(points):
 
     ee = get_ee()
     try:
-        wc = ee.Image(config.WORLDCOVER_IMAGE).select("Map")
+        # WorldCover is an ImageCollection of tiles, so it cannot be loaded with ee.Image().
+        # Keep the tiles that touch a sample point, join them into one image, and read "Map".
+        lon_lat = [[lon, lat] for lon, lat in points]
+        tiles = ee.ImageCollection(config.WORLDCOVER_COLLECTION).filterBounds(
+            ee.Geometry.MultiPoint(lon_lat)
+        )
+        wc = tiles.mosaic().select("Map")
         sampled = wc.sampleRegions(
             collection=_feature_collection(ee, points),
             scale=config.SCALE_METERS,

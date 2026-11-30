@@ -168,7 +168,7 @@ Green never means eligible or certain to receive credits. The result always incl
 - Offset: `BOA_ADD_OFFSET` is added before dividing by 10000, so NDVI and NDWI use the correct reflectance.
 - Composite: one median per calendar month. A month with no usable scene is fully masked, so it returns NaN instead of failing the request.
 - Indices: NDVI = (B8 − B4)/(B8 + B4); NDWI = (B3 − B8)/(B3 + B8). Scale 10 m.
-- Labels: `ESA/WorldCover/v200` band `Map`. This is a 2021 map used with later satellite years. The training report records this.
+- Labels: `ESA/WorldCover/v200` is an ImageCollection of tiles. The module keeps the tiles that touch the sample points (`filterBounds`), joins them with `mosaic()`, and reads the `Map` band. This is a 2021 map used with later satellite years. The training report records this.
 
 ## Features
 
