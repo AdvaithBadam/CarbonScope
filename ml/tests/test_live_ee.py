@@ -83,3 +83,12 @@ def test_saved_model_can_screen_the_small_area_end_to_end(live_ee_enabled):
     result = screen_land(SMALL_AREA, year=2024, n_points=50)
     assert result["traffic_light"] in {"green", "orange", "red"}
     assert result["feedback"]["text"]
+
+
+@pytest.mark.live
+def test_stratified_sample_gives_no_duplicates_and_at_most_the_quota_per_class(live_ee_enabled):
+    points, labels = sentinel.stratified_sample(SMALL_AREA, points_per_class=5, seed=1)
+    assert len(points) == len(set(points))
+    assert len(points) == len(labels)
+    for name in set(labels):
+        assert labels.count(name) <= 5

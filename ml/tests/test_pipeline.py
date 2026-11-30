@@ -30,8 +30,9 @@ def test_run_pipeline_trains_evaluates_and_saves(fake_sentinel, tmp_path):
     report = pipeline.run_pipeline(STUDY_AREA, year=2024, n_points=40,
                                    model_path=model_path, checked_csv=checked)
 
-    assert report["n_points_sampled"] == 40
-    assert report["n_training_points"] == 40
+    # Two classes are present in the fake map: 5 points each (the per-class quota), 10 in total.
+    assert report["n_points_sampled"] == 10
+    assert report["n_training_points"] == 10
     assert report["evaluation"]["macro_f1"] > 0.9
     assert report["evaluation"]["n_points"] == 4
     assert report["classes_unseen_in_training"] == []
@@ -47,9 +48,9 @@ def test_bundle_metadata_records_what_was_trained_on(fake_sentinel, tmp_path):
     assert bundle["feature_names"] == FEATURE_NAMES
     assert meta["year"] == 2024
     assert meta["random_state"] == 42
-    # The fake study area has 70% tree points and 30% water points, so 28 and 12 out of 40.
-    assert meta["class_counts"] == {"permanent_water": 12, "tree_cover": 28}
-    assert meta["n_training_points"] == 40
+    # The fake map has tree and water pixels only: 5 points per class.
+    assert meta["class_counts"] == {"permanent_water": 5, "tree_cover": 5}
+    assert meta["n_training_points"] == 10
     assert "COPERNICUS/S2_SR_HARMONIZED" in meta["data_sources"]["satellite"]
     assert "ESA/WorldCover/v200" in meta["data_sources"]["labels"]
     assert "2021" in meta["data_sources"]["label_year_note"]
@@ -119,9 +120,9 @@ def test_checked_csv_valid_rows_are_read(tmp_path):
     assert labels == ["cropland"]
 
 
-def test_no_worldcover_labels_stops_training(fake_sentinel, tmp_path):
+def test_no_worldcover_pixels_stops_training(fake_sentinel, tmp_path):
     fake_sentinel.worldcover_for_point = lambda i, n: None
-    with pytest.raises(TrainingDataError, match="No points had a WorldCover label"):
+    with pytest.raises(TrainingDataError, match="No land-cover pixels were found"):
         pipeline.run_pipeline(STUDY_AREA, n_points=20, model_path=tmp_path / "m.joblib")
     assert not (tmp_path / "m.joblib").exists()
 
@@ -146,9 +147,9 @@ def test_unknown_year_is_rejected_before_any_call(fake_sentinel, tmp_path):
     assert fake_sentinel.sample_calls == 0
 
 
-def test_no_sample_points_stops_training(fake_sentinel, tmp_path, monkeypatch):
-    monkeypatch.setattr(sentinel, "sample_points", lambda *a, **k: [])
-    with pytest.raises(TrainingDataError, match="No sample points"):
+def test_no_stratified_points_stops_training(fake_sentinel, tmp_path, monkeypatch):
+    monkeypatch.setattr(sentinel, "stratified_sample", lambda *a, **k: ([], []))
+    with pytest.raises(TrainingDataError, match="No land-cover pixels"):
         pipeline.run_pipeline(STUDY_AREA, n_points=20, model_path=tmp_path / "m.joblib")
 
 
@@ -163,4 +164,4 @@ def test_main_writes_report_file(fake_sentinel, tmp_path):
         "--report", str(report_file),
     ])
     saved = json.loads(report_file.read_text(encoding="utf-8"))
-    assert saved["n_points_sampled"] == 20
+    assert saved["n_points_sampled"] == 10

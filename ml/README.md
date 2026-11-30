@@ -153,7 +153,7 @@ Green never means eligible or certain to receive credits. The result always incl
 
 | File | What it does |
 |---|---|
-| `sentinel.py` | The only Earth Engine code. Random points, Sentinel-2 monthly NDVI/NDWI with cloud masking, WorldCover labels |
+| `sentinel.py` | The only Earth Engine code. Stratified WorldCover training samples, random inference points, Sentinel-2 monthly NDVI/NDWI with cloud masking, WorldCover labels |
 | `features.py` | NDVI, NDWI, monthly summaries, trend slope, `build_feature_matrix()` (used by training and inference) |
 | `train.py` | Training-data validation and Random Forest training |
 | `evaluate.py` | Accuracy, Macro-F1, and per-class precision, recall and F1 |
@@ -222,7 +222,16 @@ Earth Engine Community tier is for non-commercial use only.
 
 ## Training
 
-Training uses random points in a study area and ESA WorldCover as the labels (weak labels). Hand-checked points are optional and are used only for evaluation.
+Training uses ESA WorldCover as the labels (weak labels), with the training points chosen per class. Hand-checked points are optional and are used only for evaluation.
+
+### How training points are chosen
+
+Uniform random points almost never land on rare classes. In one run of 500 random points, `herbaceous_wetland` got a single point, which is below the minimum of 5, so training stopped. Training therefore uses a stratified sample: Earth Engine draws pixels from the WorldCover map for each class in the study area, and each class gets the same number of points.
+
+- Points per class = `--n-points` divided by the 11 WorldCover classes, rounded down, and never below 5 (`MIN_POINTS_PER_CLASS`). With the default of 500, each class asks for 45 points, so the total is at most 495. With a small request such as 40, every class still asks for 5, so the total can be 55.
+- Each class gives up to its quota. If a class has fewer pixels in the area, it gives all of them and no more. No point is copied or made up, and a pixel is never kept twice.
+- The minimum is not lowered. A class with fewer usable points than the minimum still stops training, and the error shows the table below.
+- Inference is different: when a parcel is screened, the module still uses uniform random points inside the parcel, because that is what the land-cover shares describe.
 
 1. Save the study area as GeoJSON, for example `area.geojson`. It can be larger than one parcel.
 2. Optional: create `data/checked_points.csv` with the columns `lon,lat,label`. `label` must be one of the WorldCover class names: `tree_cover`, `shrubland`, `grassland`, `cropland`, `built_up`, `bare_sparse`, `snow_ice`, `permanent_water`, `herbaceous_wetland`, `mangroves`, `moss_lichen`.
@@ -246,16 +255,35 @@ It prints, for example:
 - Sentinel-2 scenes per month after the date, cloud and location filters,
 - a "Likely cause" line.
 
+### Per-class sample counts
+
+Every run reports one row per WorldCover class, in the log, in the `--diagnose` output, and in the saved report (`class_sample_counts`):
+
+```
+Land-cover sample counts (requested per class: 45, minimum usable per class: 5):
+  tree_cover: sampled 45, complete features 45, ok
+  cropland: sampled 2, complete features 2, too_few  too few usable points: use a larger study area or more points
+  moss_lichen: sampled 0, complete features 0, absent  no pixels of this class in the study area (WorldCover 2021)
+```
+
+- `requested`: the per-class quota.
+- `sampled`: points Earth Engine returned for the class.
+- `complete features`: those points that also have complete satellite features and are used for training.
+- `status`: `ok`, `too_few` (fewer than 5 usable points), or `absent` (the class has no pixels in this study area for WorldCover 2021).
+
+Absent classes are not an error. They are listed in `classes_absent_from_study_area` in the report and left out of training. A class that is present but has too few usable points is an error, and the error message includes the table, so you can see which class needs a larger study area.
+
 The same report is written to the log during training. If no point has complete features, training stops and the error includes the same report. Nothing is filled in to get around it.
 
 Training stops with a clear error instead of training on bad data:
 
-- no sample points, or no point with a WorldCover label,
+- no land-cover pixels in the study area (no WorldCover class found),
 - an unknown label in the checked CSV, or a malformed CSV,
-- fewer than 2 classes, or fewer than 5 points in any class,
+- fewer than 2 classes with usable points,
+- any class present in the study area with fewer than 5 usable points (the error shows the per-class table),
 - any point with a year outside 2017 to 2025.
 
-The run uses a fixed random seed (42), so the same inputs and the same Earth Engine data give the same model. Earth Engine data can change over time, so retrain only when the inputs change.
+The run uses a fixed random seed (42) for the stratified sample and the forest, so the same inputs and the same Earth Engine data give the same model. Earth Engine data can change over time, so retrain only when the inputs change.
 
 ## Saved model and how it is loaded
 
@@ -287,7 +315,7 @@ python -m pytest tests
 
 All tests run offline except those in `tests/test_live_ee.py`, which are skipped unless you set `CARBONSCOPE_LIVE_EE=1` on a machine with Earth Engine access. Earth Engine calls in the other tests are replaced with fakes or mocks.
 
-The live tests check: Earth Engine starts, random points fall inside the area, the monthly series has the right shape, WorldCover labels are known classes, features are mostly complete, and the saved model screens a small area end to end.
+The live tests check: Earth Engine starts, random points fall inside the area, the stratified sample has no duplicate points and at most the quota per class, the monthly series has the right shape, WorldCover labels are known classes, features are mostly complete, and the saved model screens a small area end to end.
 
 ## Rules and methodology references
 
@@ -347,7 +375,8 @@ The team also needs to decide these items:
 
 - The live Earth Engine path was not run in the development environment, because it has no credentials. Run the live tests on a machine with access before relying on the results.
 - The land-cover model is trained on ESA WorldCover 2021 labels and used with later satellite years. It has not been checked against field data unless hand-checked points are supplied.
-- Random points and monthly medians give shares of sample points, not an exact area measurement.
+- The model is trained on a class-balanced sample, so its class probabilities are not the real-world class shares. Parcel shares come from uniform random points in the parcel and are shares of sample points, not an exact area measurement.
+- The number of training points is about `--n-points`, not exactly. Classes with few pixels in the study area contribute fewer points.
 - Only the methodology checks in `rules/checks.py` are implemented. Most BM FR05.002 requirements depend on documents not in this repository.
 - Self-intersecting polygons and MultiPolygon parcels are not supported.
 - The module does not check land tenure or ownership.
@@ -366,6 +395,8 @@ The team also needs to decide these items:
 - Earth Engine drops a sample point when any of its bands is masked. Masked months are now marked before sampling and read back as NaN, so one cloudy month no longer removes a whole point.
 - Satellite scenes are limited to the sample points' area, and the Sentinel-2 values are scaled without a second offset.
 - Added the `--diagnose` command and the satellite diagnostics in the report and in the error for empty training data.
+- Training points are now chosen per WorldCover class (stratified sampling) instead of uniform random points, so rare classes such as `herbaceous_wetland` can reach the minimum. The minimum of 5 points per class is unchanged. Parcel screening still uses uniform random points.
+- The report and the error messages show the sample count for every class, and absent classes are named.
 
 ## Status
 

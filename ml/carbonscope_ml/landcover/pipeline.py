@@ -1,13 +1,15 @@
 """Reproducible training pipeline for the land-cover model.
 
 Steps:
-1. Sample random points inside the study area (Earth Engine, fixed seed).
+1. Sample pixels per WorldCover class inside the study area (stratified, fixed seed), so rare
+   classes are not missed by chance. Each class gets up to the same number of points.
 2. Get monthly NDVI/NDWI for each point and build the 8 features (same code as inference).
-3. Get ESA WorldCover labels for the same points (weak labels).
-4. Check the training data (no empty data, no unknown labels, enough points per class).
-5. Train the Random Forest.
-6. If a hand-checked CSV is given, evaluate on those points (accuracy, Macro-F1, per class).
-7. Save the model bundle and its metadata to ml/models/ and return a report.
+3. Check the training data: no empty data, no unknown labels, enough usable points per class.
+   Classes with no pixels in the area are reported and left out; classes with too few usable
+   points stop training with a table of the actual counts. The minimum is never lowered.
+4. Train the Random Forest.
+5. If a hand-checked CSV is given, evaluate on those points (accuracy, Macro-F1, per class).
+6. Save the model bundle and its metadata to ml/models/ and return a report.
 
 Run from the ml/ folder:
 
@@ -32,7 +34,8 @@ from .. import config
 from ..errors import EarthEngineError, TrainingDataError
 from ..geojson import geojson_bbox
 from . import sentinel
-from .diagnostics import describe_series, format_report
+from .classes import WORLDCOVER_CLASSES
+from .diagnostics import class_table, describe_series, format_class_table, format_report
 from .evaluate import evaluate
 from .features import FEATURE_NAMES, build_feature_matrix
 from .predict import DEFAULT_MODEL_PATH, save_bundle
@@ -66,27 +69,50 @@ def load_checked_points(csv_path):
     return points, labels
 
 
+def samples_per_class(n_points):
+    """Points requested in each WorldCover class: n_points shared evenly, never below the minimum."""
+    return max(config.MIN_POINTS_PER_CLASS, n_points // len(WORLDCOVER_CLASSES))
+
+
+def _training_sample(aoi_geojson, n_points, seed):
+    """Stratified sample: (points per class requested, points, WorldCover class of each point)."""
+    per_class = samples_per_class(n_points)
+    points, labels = sentinel.stratified_sample(aoi_geojson, points_per_class=per_class, seed=seed)
+    return per_class, points, labels
+
+
+def _training_diagnostics(points, series, X, labels):
+    """Diagnostics for the points that have a WorldCover class."""
+    keep = [i for i, label in enumerate(labels) if label is not None]
+    idx = np.array(keep, dtype=int)
+    diag = describe_series(
+        {"ndvi": series["ndvi"][idx], "ndwi": series["ndwi"][idx]},
+        X[idx],
+        points_sampled=len(points),
+        features_returned=series.get("features_returned", len(points)),
+        points_without_label=len(points) - len(keep),
+    )
+    return keep, diag
+
+
 def run_pipeline(aoi_geojson, year=config.DEFAULT_YEAR, n_points=config.DEFAULT_POINTS,
                  model_path=DEFAULT_MODEL_PATH, checked_csv=None, seed=config.RANDOM_STATE):
-    """Train on WorldCover weak labels, evaluate on hand-checked points, save the model bundle."""
+    """Train on WorldCover classes, evaluate on hand-checked points, save the model bundle."""
     if not config.MIN_YEAR <= year <= config.MAX_YEAR:
         raise ValueError(f"year must be from {config.MIN_YEAR} to {config.MAX_YEAR}")
     aoi_bbox = geojson_bbox(aoi_geojson)
 
-    points = sentinel.sample_points(aoi_geojson, n_points=n_points, seed=seed)
+    per_class, points, labels = _training_sample(aoi_geojson, n_points, seed)
     if not points:
-        raise TrainingDataError("No sample points were returned for this study area.")
+        raise TrainingDataError("No land-cover pixels were found in this study area.")
 
     series = sentinel.point_index_series(points, year)
     X = build_feature_matrix(series)
-    weak_labels = sentinel.worldcover_labels(points)
+    keep, diag = _training_diagnostics(points, series, X, labels)
+    complete_labels = [labels[i] for i in keep if np.isfinite(X[i]).all()]
+    table = class_table(per_class, labels, complete_labels)
+    logger.info("%s\n%s", format_report(diag), format_class_table(table))
 
-    keep = [i for i, label in enumerate(weak_labels) if label is not None]
-    if not keep:
-        raise TrainingDataError("No points had a WorldCover label. Try a different area or year.")
-
-    keep, diag = _training_diagnostics(points, series, X, weak_labels)
-    logger.info("%s", format_report(diag))
     if diag["points_complete"] == 0:
         try:
             scenes = sentinel.scene_counts(points, year)
@@ -94,12 +120,16 @@ def run_pipeline(aoi_geojson, year=config.DEFAULT_YEAR, n_points=config.DEFAULT_
             scenes = None
             logger.warning("Scene counts could not be read: %s", exc)
         raise TrainingDataError(
-            "No training rows have complete satellite features.\n" + format_report(diag, scenes)
+            "No training rows have complete satellite features.\n"
+            + format_report(diag, scenes) + "\n" + format_class_table(table)
         )
 
-    X_train, y_train, class_counts = validate_training_data(
-        X[keep], [weak_labels[i] for i in keep]
-    )
+    try:
+        X_train, y_train, class_counts = validate_training_data(
+            X[keep], [labels[i] for i in keep]
+        )
+    except TrainingDataError as exc:
+        raise TrainingDataError(f"{exc}\n{format_class_table(table)}") from exc
     model = train_model(X_train, y_train, random_state=seed)
 
     evaluation, evaluation_labels, unseen = None, "none (no checked CSV given)", []
@@ -110,6 +140,7 @@ def run_pipeline(aoi_geojson, year=config.DEFAULT_YEAR, n_points=config.DEFAULT_
         evaluation_labels = "hand-checked points"
         unseen = sorted(set(checked_labels) - set(model.classes_))
 
+    absent = [row["class"] for row in table if row["status"] == "absent"]
     metadata = {
         "trained_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
         "study_area_bbox": list(aoi_bbox),
@@ -118,6 +149,13 @@ def run_pipeline(aoi_geojson, year=config.DEFAULT_YEAR, n_points=config.DEFAULT_
         "n_points_sampled": len(points),
         "n_training_points": int(len(y_train)),
         "class_counts": class_counts,
+        "class_sample_counts": table,
+        "classes_absent_from_study_area": absent,
+        "sampling": {
+            "method": "stratified by WorldCover class (Earth Engine stratifiedSample)",
+            "points_per_class_requested": per_class,
+            "seed": seed,
+        },
         "feature_names": list(FEATURE_NAMES),
         "random_state": seed,
         "data_sources": {
@@ -139,20 +177,6 @@ def run_pipeline(aoi_geojson, year=config.DEFAULT_YEAR, n_points=config.DEFAULT_
     return {**metadata, "model_path": str(model_file)}
 
 
-def _training_diagnostics(points, series, X, weak_labels):
-    """Indices of the points that have a WorldCover label, and the diagnostics for them."""
-    keep = [i for i, label in enumerate(weak_labels) if label is not None]
-    idx = np.array(keep, dtype=int)
-    diag = describe_series(
-        {"ndvi": series["ndvi"][idx], "ndwi": series["ndwi"][idx]},
-        X[idx],
-        points_sampled=len(points),
-        features_returned=series.get("features_returned", len(points)),
-        points_without_label=len(points) - len(keep),
-    )
-    return keep, diag
-
-
 def diagnose(aoi_geojson, year=config.DEFAULT_YEAR, n_points=500, seed=config.RANDOM_STATE):
     """Sample the study area and report where satellite data is lost. Trains nothing and saves nothing.
 
@@ -160,22 +184,26 @@ def diagnose(aoi_geojson, year=config.DEFAULT_YEAR, n_points=500, seed=config.RA
     """
     if not config.MIN_YEAR <= year <= config.MAX_YEAR:
         raise ValueError(f"year must be from {config.MIN_YEAR} to {config.MAX_YEAR}")
-    points = sentinel.sample_points(aoi_geojson, n_points=n_points, seed=seed)
+    per_class, points, labels = _training_sample(aoi_geojson, n_points, seed)
     if not points:
-        raise TrainingDataError("No sample points were returned for this study area.")
+        raise TrainingDataError("No land-cover pixels were found in this study area.")
     series = sentinel.point_index_series(points, year)
     X = build_feature_matrix(series)
-    weak_labels = sentinel.worldcover_labels(points)
-    _keep, diag = _training_diagnostics(points, series, X, weak_labels)
+    keep, diag = _training_diagnostics(points, series, X, labels)
+    complete_labels = [labels[i] for i in keep if np.isfinite(X[i]).all()]
+    table = class_table(per_class, labels, complete_labels)
     scenes = sentinel.scene_counts(points, year)
-    return format_report(diag, scenes), diag, scenes
+    text = format_report(diag, scenes) + "\n" + format_class_table(table)
+    return text, diag, scenes
 
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description="Train the CarbonScope land-cover model.")
     parser.add_argument("--aoi", required=True, help="GeoJSON file with the study area polygon")
     parser.add_argument("--year", type=int, default=config.DEFAULT_YEAR)
-    parser.add_argument("--n-points", type=int, default=500)
+    parser.add_argument("--n-points", type=int, default=500,
+                        help="approximate total training points, shared evenly across the "
+                             "11 WorldCover classes (at least 5 per class)")
     parser.add_argument("--checked", help="CSV of hand-checked points (lon,lat,label)")
     parser.add_argument("--model", default=str(DEFAULT_MODEL_PATH), help="where to save the model")
     parser.add_argument("--report", help="optional path to write the JSON report")

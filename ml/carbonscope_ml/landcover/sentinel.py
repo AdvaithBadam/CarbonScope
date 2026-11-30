@@ -1,4 +1,7 @@
-"""Earth Engine access: random points, Sentinel-2 monthly NDVI/NDWI, WorldCover labels.
+"""Earth Engine access: stratified WorldCover samples, random points, Sentinel-2 monthly NDVI/NDWI.
+
+Training points come from stratified_sample (up to the same number of pixels per WorldCover
+class). The parcel check uses uniform random points from sample_points.
 
 This is the only file that talks to Earth Engine. `ee` is imported inside get_ee(),
 so the rest of the module (and the offline tests) work without it.
@@ -160,6 +163,54 @@ def sample_points(geojson, n_points=config.DEFAULT_POINTS, seed=config.RANDOM_ST
     except Exception as exc:
         raise EarthEngineError(f"Random point sampling failed: {exc}") from exc
     return [tuple(f["geometry"]["coordinates"]) for f in features]
+
+
+def stratified_sample(geojson, points_per_class=config.MIN_POINTS_PER_CLASS, seed=config.RANDOM_STATE):
+    """Pixel centres for each WorldCover class in the study area, up to points_per_class each.
+
+    Earth Engine draws the pixels per class from the WorldCover map, so rare classes are not
+    left out by chance. A class with fewer pixels than requested gives all of its pixels, and
+    no pixel is repeated. A class with no pixels in the area gives none.
+
+    Returns (points, labels): points are (lon, lat) tuples, labels are WorldCover class names.
+    """
+    ee = get_ee()
+    geometry = geojson["geometry"] if geojson.get("type") == "Feature" else geojson
+    codes = list(WORLDCOVER_CLASSES.keys())
+    try:
+        region = ee.Geometry(geometry)
+        land_cover = (
+            ee.ImageCollection(config.WORLDCOVER_COLLECTION)
+            .filterBounds(region)
+            .mosaic()
+            .select("Map")
+        )
+        sample = land_cover.stratifiedSample(
+            numPoints=points_per_class,
+            classBand="Map",
+            region=region,
+            scale=config.SCALE_METERS,
+            seed=seed,
+            classValues=codes,
+            classPoints=[points_per_class] * len(codes),
+            dropNulls=True,
+            geometries=True,
+        )
+        features = sample.getInfo()["features"]
+    except Exception as exc:
+        raise EarthEngineError(f"Stratified sampling of land-cover classes failed: {exc}") from exc
+
+    points, labels, seen = [], [], set()
+    for feature in features:
+        lon, lat = feature["geometry"]["coordinates"]
+        code = feature["properties"].get("Map")
+        point = (float(lon), float(lat))
+        if code not in WORLDCOVER_CLASSES or point in seen:
+            continue   # unknown class, or a pixel already taken: never keep a duplicate
+        seen.add(point)
+        points.append(point)
+        labels.append(WORLDCOVER_CLASSES[code])
+    return points, labels
 
 
 def point_index_series(points, year):

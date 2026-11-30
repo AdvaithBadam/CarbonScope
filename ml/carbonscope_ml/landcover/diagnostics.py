@@ -5,8 +5,12 @@ for each discarded point it records the first reason that applies. It never fill
 invents values.
 """
 
+from collections import Counter
+
 import numpy as np
 
+from .. import config
+from .classes import WORLDCOVER_CLASSES
 from .features import MONTHS
 
 MONTH_NAMES = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
@@ -112,4 +116,45 @@ def format_report(diag, scene_counts=None):
         lines.append("- Sentinel-2 scenes per month after filters: " + " ".join(
             f"{MONTH_NAMES[i]}={v}" for i, v in enumerate(scene_counts)))
     lines.append("Likely cause: " + likely_cause(diag, scene_counts))
+    return "\n".join(lines)
+
+
+def class_table(requested_per_class, sampled_labels, complete_labels):
+    """One row per WorldCover class with the actual counts.
+
+    requested_per_class: how many points were asked for in each class.
+    sampled_labels: the class of every point Earth Engine returned.
+    complete_labels: the class of every point that also has complete satellite features.
+
+    Status: "absent" (no pixel of this class in the area), "too_few" (fewer than
+    MIN_POINTS_PER_CLASS usable points), or "ok".
+    """
+    sampled = Counter(sampled_labels)
+    complete = Counter(complete_labels)
+    rows = []
+    for name in WORLDCOVER_CLASSES.values():
+        s, c = sampled.get(name, 0), complete.get(name, 0)
+        if s == 0:
+            status = "absent"
+        elif c < config.MIN_POINTS_PER_CLASS:
+            status = "too_few"
+        else:
+            status = "ok"
+        rows.append({"class": name, "requested": int(requested_per_class),
+                     "sampled": int(s), "complete_features": int(c), "status": status})
+    return rows
+
+
+def format_class_table(rows):
+    """Readable per-class counts. Explains absent classes and classes with too few points."""
+    lines = [f"Land-cover sample counts (requested per class: {rows[0]['requested'] if rows else 0}, "
+             f"minimum usable per class: {config.MIN_POINTS_PER_CLASS}):"]
+    for row in rows:
+        detail = ""
+        if row["status"] == "absent":
+            detail = "  no pixels of this class in the study area (WorldCover 2021)"
+        elif row["status"] == "too_few":
+            detail = "  too few usable points: use a larger study area or more points"
+        lines.append(f"  {row['class']}: sampled {row['sampled']}, complete features "
+                     f"{row['complete_features']}, {row['status']}{detail}")
     return "\n".join(lines)
