@@ -3,6 +3,7 @@ import {createRoot} from 'react-dom/client';
 import {BrowserRouter,Link,NavLink,Route,Routes} from 'react-router-dom';
 import {Layers3,MapPin,ScanLine,MessagesSquare,Info,ShieldCheck,BookOpen} from 'lucide-react';
 import Terrain from './Terrain';
+import ExampleAnalysis from './ExampleAnalysis';
 import Chat from './Chat';
 import {CheckLand,Results} from './Land';
 import './style.css';
@@ -18,7 +19,7 @@ function About(){return <><header className="intro"><div className="kicker">Karn
 function App(){
   const [text,setText]=useState(''),[messages,setMessages]=useState([]);
   return <><header className="top"><div className="bar"><Link className="brand" to="/"><span><Layers3 size={23}/></span>CarbonScope</Link><nav aria-label="Main navigation">{[['/','Overview'],['/land','Land check'],['/chat','Ask questions'],['/about','About']].map(([to,name])=><NavLink key={to} to={to} end>{name}</NavLink>)}</nav></div></header>
-  <main><Routes><Route path="/" element={<Home/>}/><Route path="/chat" element={<Chat messages={messages} setMessages={setMessages}/>}/><Route path="/land" element={<CheckLand text={text} setText={setText}/>}/><Route path="/results" element={<Results/>}/><Route path="/about" element={<About/>}/><Route path="*" element={<p>Page unavailable. <Link to="/">Return to overview</Link></p>}/></Routes>
+  <main><Routes><Route path="/results/example" element={<ExampleAnalysis/>}/><Route path="/" element={<Home/>}/><Route path="/chat" element={<Chat messages={messages} setMessages={setMessages}/>}/><Route path="/land" element={<CheckLand text={text} setText={setText}/>}/><Route path="/results" element={<Results/>}/><Route path="/about" element={<About/>}/><Route path="*" element={<p>Page unavailable. <Link to="/">Return to overview</Link></p>}/></Routes>
   <aside className="notice"><ShieldCheck size={21}/><div><strong>Pre-screening only</strong><p>CarbonScope provides preliminary guidance. Official CCTS validation and certification require a separate assessment.</p></div></aside></main><footer><Layers3 size={16}/> CarbonScope <span>Karnataka forestry pilot</span></footer></>;
 }
 createRoot(document.getElementById('root')).render(<BrowserRouter><App/></BrowserRouter>);

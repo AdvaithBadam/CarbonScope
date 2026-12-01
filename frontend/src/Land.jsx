@@ -25,9 +25,11 @@ function parseParcel(text) {
 export function CheckLand({text,setText}) {
   const [busy,setBusy]=useState(false),[error,setError]=useState('');
   const parsed=useMemo(()=>parseParcel(text),[text]),navigate=useNavigate();
+  const savedExample = JSON.stringify(parsed.geometry?.coordinates) === JSON.stringify(example.geometry.coordinates);
   function edit(value){setText(value);setError('');}
   async function submit(e){
     e.preventDefault();if(!parsed.geojson||busy)return;
+    if(savedExample){navigate('/results/example');return;}
     setError('');setBusy(true);
     try{const result=await post('/screen',{geojson:parsed.geojson});navigate('/results',{state:{result}});}
     catch(e){setError(e.message);}finally{setBusy(false);}
@@ -37,7 +39,7 @@ export function CheckLand({text,setText}) {
     <p>Paste GeoJSON or load the example to get started.</p><textarea id="parcel" className="code" value={text} disabled={busy} onChange={e=>edit(e.target.value)} placeholder='{"type": "Polygon", "coordinates": […]}'/>
     <details><summary>What is GeoJSON format?</summary><p>GeoJSON describes a shape using coordinates. Enter the corners of your parcel in longitude, latitude order and repeat the first corner to close the polygon.</p></details>
     {(parsed.error||error)&&<p className="error" role="alert">{parsed.error||error}</p>}
-    <div className="actions"><button type="button" disabled={busy} onClick={()=>edit(JSON.stringify(example,null,2))}>Load example parcel</button><button className="primary" disabled={busy||!parsed.geometry}>{busy?'Screening parcel…':'Screen parcel'}</button></div></form>
+    <div className="actions"><button type="button" disabled={busy} onClick={()=>edit(JSON.stringify(example,null,2))}>Load example parcel</button><button className="primary" disabled={busy||!parsed.geometry}>{savedExample?'View saved analysis':busy?'Screening parcel…':'Screen parcel'}</button></div></form>
     <section className="panel"><h2><MapPinned size={21}/> Boundary preview</h2><LandMap geometry={parsed.geometry}/><p>{parsed.geometry?'Your submitted boundary is outlined on the map.':'The map starts in Karnataka. Add a boundary to zoom to your parcel.'}</p></section></div></>;
 }
 
