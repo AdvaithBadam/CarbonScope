@@ -1,6 +1,6 @@
 {
   "type": "Feature",
-  "properties": {"name": "Water-dominated parcel", "boundary_type": "illustrative"},
+  "properties": {"boundary_type": "illustrative"},
   "geometry": {
     "type": "Polygon",
     "coordinates": [[[76.54, 12.44], [76.55, 12.44], [76.55, 12.45], [76.54, 12.45], [76.54, 12.44]]]

@@ -10,7 +10,9 @@ export async function post(path, body) {
   const data = await response.json().catch(() => ({}));
   if (!response.ok) {
     const detail = Array.isArray(data.detail) ? data.detail.map(x => x.msg || x).join(' ') : data.detail;
-    throw new Error(detail || 'The request failed. Please try again.');
+    const error = new Error(detail || 'The request failed. Please try again.');
+    error.status = response.status;
+    throw error;
   }
   return data;
 }

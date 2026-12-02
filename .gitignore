@@ -3,6 +3,7 @@
 __pycache__/
 rag/data/vector_store/
 ml/data/
+backend/data/worldcover/
 ml/models/
 ml/build/
 ml/*.egg-info/

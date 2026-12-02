@@ -1,6 +1,6 @@
 {
   "type": "Feature",
-  "properties": {"name": "Tree-covered parcel", "boundary_type": "illustrative"},
+  "properties": {"boundary_type": "illustrative"},
   "geometry": {
     "type": "Polygon",
     "coordinates": [[[75.6, 13.3], [75.61, 13.3], [75.61, 13.31], [75.6, 13.31], [75.6, 13.3]]]

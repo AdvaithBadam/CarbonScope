@@ -1,6 +1,6 @@
 {
   "type": "Feature",
-  "properties": {"name": "Cropland mosaic", "boundary_type": "illustrative"},
+  "properties": {"boundary_type": "illustrative"},
   "geometry": {
     "type": "Polygon",
     "coordinates": [[[76.2, 14.3], [76.21, 14.3], [76.21, 14.31], [76.2, 14.31], [76.2, 14.3]]]

@@ -17,6 +17,15 @@ Open [interactive API docs](http://127.0.0.1:8000/docs) to try a request. The se
 
 ## Requests
 
+For custom parcels, the frontend tries the ML screen first. On HTTP 503 it calls
+`POST /worldcover` with the same GeoJSON. This reads pixel counts from one local
+ESA WorldCover 2021 v200 Map tile that contains the whole boundary. The result
+describes historical land cover only. To enable this on a fresh checkout, place
+the original GeoTIFFs in `backend/data/worldcover/` with their downloaded names.
+The demo uses [N12E072](https://esa-worldcover.s3.eu-central-1.amazonaws.com/v200/2021/map/ESA_WorldCover_10m_2021_v200_N12E072_Map.tif)
+and [N12E075](https://esa-worldcover.s3.eu-central-1.amazonaws.com/v200/2021/map/ESA_WorldCover_10m_2021_v200_N12E075_Map.tif).
+The raster files are excluded from Git.
+
 | Route | Behavior |
 | --- | --- |
 | `GET /health` | Reports whether the API process is responding. |

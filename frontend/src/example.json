@@ -1,7 +1,7 @@
 {
   "type": "Feature",
   "properties": {
-    "name": "sample parcel for testing (not a real parcel)"
+    "boundary_type": "illustrative"
   },
   "geometry": {
     "type": "Polygon",

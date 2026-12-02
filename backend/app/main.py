@@ -43,6 +43,11 @@ def create_app(screen=services.screen, chat=None):
     def ask_question(request: ChatRequest):
         return chat(request)
 
+    @app.post("/worldcover")
+    def worldcover(request: ScreenRequest):
+        from .worldcover import analyse
+        return analyse(request.geojson)
+
     @app.get("/documents/{filename}", response_class=FileResponse,
              responses={200: {"content": {"application/pdf": {}}}})
     def open_document(filename: str):

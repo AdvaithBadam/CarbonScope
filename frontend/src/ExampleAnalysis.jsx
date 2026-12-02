@@ -1,5 +1,6 @@
 import React from 'react';
 import {Link,useParams} from 'react-router-dom';
+import ApplicationAdvice from './ApplicationAdvice';
 import LandMap from './LandMap';
 import {examples} from './examples';
 
@@ -9,24 +10,23 @@ export default function ExampleAnalysis() {
   const {exampleId = 'tree-cover'} = useParams();
   const example = examples.find(item => item.id === exampleId);
   if (!example) return <section className="panel"><h1>Unknown example</h1><Link to="/land">Choose an example parcel</Link></section>;
-  const {parcel, counts, finding, guidance} = example;
+  const {parcel, counts, assessment} = example;
   const total = counts.reduce((sum, [, count]) => sum + count, 0);
   const [label, count] = counts[0];
   return <>
     <header className="intro">
       <div className="kicker">Saved example · Karnataka</div>
-      <h1>{parcel.properties.name}</h1>
+      <h1>{example.label}</h1>
       <Link to="/land">Back to land check</Link>
     </header>
     <div className="split">
       <section className="panel">
-        <h2>{(100 * count / total).toFixed(1)}% {label.toLowerCase()} in 2021</h2>
+        <ApplicationAdvice kind={assessment}/>
+        <h3>Land-cover evidence</h3><p>{(100 * count / total).toFixed(1)}% {label.toLowerCase()} in 2021</p>
         <p>ESA WorldCover classified {count.toLocaleString()} of the {total.toLocaleString()} mapped pixels inside this illustrative boundary as {label.toLowerCase()}.</p>
         <ul>{counts.map(([name, count]) => <li key={name}>
           {name} · {count.toLocaleString('en-IN')} pixels ({(100 * count / total).toFixed(2)}%)
         </li>)}</ul>
-        <h2>{finding}</h2>
-        <p>{guidance} CCTS eligibility needs additional evidence.</p>
         <p>Source: ESA WorldCover 2021 v200, 10 m, containing modified Copernicus Sentinel data. <a href={tile}>Download source GeoTIFF</a></p>
       </section>
       <section className="panel">
