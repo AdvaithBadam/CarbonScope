@@ -1,8 +1,10 @@
-import React,{useMemo,useState} from 'react';
+import React,{useEffect,useMemo,useRef,useState} from 'react';
 import {Link,useLocation,useNavigate} from 'react-router-dom';
-import {MapPinned,Scan} from 'lucide-react';
+import {MapPinned} from 'lucide-react';
 import {examples,matchExample} from './examples';
-import ApplicationAdvice from './ApplicationAdvice';
+import Report from './Report';
+import Inspection from './Inspection';
+import {screenWithMinimum} from './screening';
 import LandMap from './LandMap';
 import {post} from './api';
 
@@ -26,49 +28,48 @@ function parseParcel(text) {
 export function CheckLand({text,setText}) {
   const [busy,setBusy]=useState(false),[error,setError]=useState('');
   const parsed=useMemo(()=>parseParcel(text),[text]),navigate=useNavigate();
+  const request=useRef(null);
+  const [stage,setStage]=useState('');
+  useEffect(()=>()=>request.current?.abort(),[]);
   const savedExample = matchExample(parsed.geometry);
   function edit(value){setText(value);setError('');}
   async function submit(e){
-    e.preventDefault();if(!parsed.geojson||busy)return;
-    if(savedExample){navigate('/results/example/'+savedExample.id);return;}
-    setError('');setBusy(true);
+    e.preventDefault();
+    if(!parsed.geojson || request.current)return;
+    const controller=new AbortController();
+    request.current=controller;
+    setError('');setBusy(true);setStage('Boundary validated. Screening request sent.');
     const body={geojson:parsed.geojson};
-    try{
-      let result;
-      try { result=await post('/screen',body); }
-      catch(screenError) {
-        if(screenError.status!==503) throw screenError;
-        const cover=await post('/worldcover',body);
-        navigate('/results',{state:{cover}});
-        return;
+    async function analyse(){
+      let state;
+      try {state={result:await post('/screen',body,controller.signal)};}
+      catch(e){
+        if(e.status!==503 || controller.signal.aborted)throw e;
+        setStage('Checking the historical WorldCover map.');
+        state={cover:await post('/worldcover',body,controller.signal)};
       }
-      navigate('/results',{state:{result}});
+      const completedAt=new Date().toISOString();
+      setStage('Preparing your preliminary report.');
+      const id=parsed.geojson.properties?.name ?? parsed.geojson.id;
+      return {...state,completedAt,name:typeof id==='string'||typeof id==='number'?String(id):undefined};
     }
-    catch(e){setError(e.message);}finally{setBusy(false);}
+    try{
+      const state=await screenWithMinimum(analyse);
+      if(!controller.signal.aborted)navigate('/results',{state});
+    } catch(e){if(!controller.signal.aborted)setError(e.message);}
+    finally{request.current=null;if(!controller.signal.aborted)setBusy(false);}
   }
-  return <><header className="intro"><div className="kicker">Land screening</div><h1>Check your land</h1><p>Preview your Karnataka parcel and screen it under BM FR05.002.</p></header>
+  return <>{busy && <Inspection geometry={parsed.geometry} stage={stage}/>}<header className="intro"><div className="kicker">Land screening</div><h1>Check your land</h1><p>Preview your Karnataka parcel and screen it under BM FR05.002.</p></header>
     <div className="split"><form className="panel" onSubmit={submit}><label htmlFor="parcel">Parcel boundary</label>
     <p>Paste GeoJSON or choose a sample boundary to explore its saved 2021 land-cover analysis.</p><div className="actions" role="group" aria-label="Example parcels">{examples.map(item => <button type="button" key={item.id} aria-pressed={savedExample?.id===item.id} disabled={busy} onClick={()=>edit(JSON.stringify(item.parcel,null,2))}>{item.label}</button>)}</div><textarea id="parcel" className="code" value={text} disabled={busy} onChange={e=>edit(e.target.value)} placeholder='{"type": "Polygon", "coordinates": […]}'/>
     <details><summary>What is GeoJSON format?</summary><p>GeoJSON describes a shape using coordinates. Enter the corners of your parcel in longitude, latitude order and repeat the first corner to close the polygon.</p></details>
     {(parsed.error||error)&&<p className="error" role="alert">{parsed.error||error}</p>}
-    <div className="actions"><button className="primary" disabled={busy||!parsed.geometry}>{savedExample?'View saved analysis':busy?'Screening parcel…':'Screen parcel'}</button></div></form>
+    <div className="actions"><button className="primary" disabled={busy||!parsed.geometry}>{busy?'Screening parcel…':'Analyse this parcel'}</button>{savedExample && <Link to={'/results/example/'+savedExample.id}>View saved example</Link>}</div></form>
     <section className="panel"><h2><MapPinned size={21}/> Boundary preview</h2><LandMap geometry={parsed.geometry}/><p>{parsed.geometry?'Your submitted boundary is outlined on the map.':'The map starts in Karnataka. Add a boundary to zoom to your parcel.'}</p></section></div></>;
 }
 
 export function Results(){
-  const {result,cover}=useLocation().state || {};
-  if(cover){
-    const total=cover.counts.reduce((sum,[,count])=>sum+count,0);
-    return <><header className="intro"><div className="kicker">ESA WorldCover · {cover.year}</div><h1>Should you pursue an application?</h1><Link to="/land">Return to your boundary</Link></header>
-      <div className="split"><section className="panel"><ApplicationAdvice kind={cover.assessment}/><h3>Land-cover evidence</h3>
-      <p>ESA WorldCover classified {total.toLocaleString()} pixel centres inside your parcel in 2021.</p>
-      <ul>{cover.counts.map(([label,count])=><li key={label}>{label} · {count.toLocaleString()} pixels ({(100*count/total).toFixed(2)}%)</li>)}</ul>
-      <a href={'https://esa-worldcover.s3.eu-central-1.amazonaws.com/v200/2021/map/'+cover.tile}>Source GeoTIFF · ESA WorldCover 2021 v200</a></section>
-      <section className="panel"><h2>Analysed boundary</h2><LandMap geometry={cover.geometry}/></section></div></>;
-  }
-  if(!result)return <section className="panel"><h1>Screening results</h1><p>Submit a parcel to see its results.</p><Link to="/land">Check your land</Link></section>;
-  return <><header className="intro"><div className="kicker">BM FR05.002</div><h1>Screening results</h1><Link to="/land">Return to your boundary</Link></header><div className="split">
-    <section className="panel"><div className={'verdict '+result.traffic_light}><Scan size={18}/>{result.scoring.label||result.traffic_light}</div><p>{result.feedback.summary}</p>
-    {result.feedback.sections?.filter(s=>s.heading!=='Result').map(s=><details key={s.heading} open={s.basis==='missing_information'}><summary>{s.heading}</summary><ul>{s.lines.map((line,i)=><li key={i}>{line.replace(/^- /,'')}</li>)}</ul></details>)}</section>
-    <section className="panel"><h2>Parcel suitability map</h2><LandMap geometry={result.parcel.geometry} tone={result.traffic_light}/><p>Colour represents the preliminary result for the whole parcel.</p></section></div></>;
+  const {state,key}=useLocation();
+  if(!state?.result && !state?.cover)return <section><h1>Screening results</h1><p>Submit a parcel to see its results.</p><Link to="/land">Check your land</Link></section>;
+  return <><Link to="/land">Return to your boundary</Link><Report key={key} state={state}/></>;
 }

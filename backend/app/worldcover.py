@@ -57,7 +57,8 @@ def analyse(geojson):
                 raise HTTPException(422, "No mapped land-cover pixels were found inside this boundary.")
             class_counts = {WORLDCOVER_CLASSES[v]: int(n) for v, n in zip(values, counts)
                             if v in WORLDCOVER_CLASSES}
-            return {"geometry": geometry, "counts": classes, "year": 2021, "tile": path.name,
+            return {"geometry": geometry, "area_km2": parcel.area_km2, "bbox": list(parcel.bbox),
+                    "counts": classes, "year": 2021, "tile": path.name,
                     "assessment": assessment_kind(class_counts)}
     raise HTTPException(
         422,

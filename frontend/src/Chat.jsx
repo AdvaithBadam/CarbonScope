@@ -5,7 +5,7 @@ import {post,sourceUrl} from './api';
 const suggested='Which methodology covers afforestation on land other than wetlands?';
 function Answer({message}){
   const sources=message.sources||[];
-  return <>{message.content.split(/(\[\d+\]|\*\*[^*]+\*\*)/g).map((part,i)=>{
+  return <>{message.grounded===false && <p>Insufficient evidence in the methodology library.</p>}{message.content.split(/(\[\d+\]|\*\*[^*]+\*\*)/g).map((part,i)=>{
     if(part.startsWith('**'))return <strong key={i}>{part.slice(2,-2)}</strong>;
     const source=sources.find(s=>'['+s.n+']'===part);
     return source?<a key={i} href={sourceUrl(source)} target="_blank" rel="noreferrer">{part}</a>:part;
@@ -25,7 +25,7 @@ export default function Chat({messages,setMessages}){
     setPending(question);
     try{
       const data=await post('/chat',{question,history});
-      if(active.current)setMessages([...messages,{role:'user',content:question},{role:'assistant',content:data.answer,sources:data.sources}]);
+      if(active.current)setMessages([...messages,{role:'user',content:question},{role:'assistant',content:data.answer,sources:data.sources,grounded:data.grounded}]);
     }catch(e){if(active.current){setDraft(question);setError(e.message);}}
     finally{if(active.current){setBusy(false);setPending('');}}
   }

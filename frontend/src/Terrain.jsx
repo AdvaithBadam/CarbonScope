@@ -26,8 +26,8 @@ export default function Terrain() {
     for(let y=0;y<h;y+=75){ctx.beginPath();ctx.moveTo(0,y);ctx.lineTo(w,y);ctx.stroke();}
     const parcel=[[265,91],[355,68],[414,113],[386,182],[308,211],[242,159]];
     ctx.beginPath();parcel.forEach(([x,y],i)=>i?ctx.lineTo(x,y):ctx.moveTo(x,y));ctx.closePath();
-    ctx.fillStyle='rgba(218,251,104,.48)';ctx.fill();ctx.strokeStyle='#efffb7';ctx.lineWidth=3;ctx.stroke();
-    for(const [x,y] of parcel){ctx.fillStyle='#f7ffd8';ctx.fillRect(x-3,y-3,6,6);}
+    const tokens=getComputedStyle(canvas);ctx.fillStyle=tokens.getPropertyValue('--action');ctx.globalAlpha=.45;ctx.fill();ctx.globalAlpha=1;ctx.strokeStyle=tokens.getPropertyValue('--surface');ctx.lineWidth=3;ctx.stroke();
+    for(const [x,y] of parcel){ctx.fillStyle=tokens.getPropertyValue('--accent');ctx.fillRect(x-3,y-3,6,6);}
   },[]);
   return <figure className="terrain"><canvas ref={ref} width="620" height="280" aria-hidden="true"/><figcaption>Illustrative parcel boundary</figcaption></figure>;
 }

@@ -7,6 +7,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 
 from . import services
+from .report import router as report_router
 from .schemas import ChatRequest, ChatResponse, ScreenRequest, ScreenResponse
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -23,6 +24,7 @@ def create_app(screen=services.screen, chat=None):
                     "Official validation is a separate process.",
     )
     origins = os.getenv("CORS_ORIGINS", "http://localhost:5173,http://127.0.0.1:5173")
+    app.include_router(report_router)
     app.add_middleware(
         CORSMiddleware,
         allow_origins=[origin.strip() for origin in origins.split(",") if origin.strip()],
@@ -47,6 +49,16 @@ def create_app(screen=services.screen, chat=None):
     def worldcover(request: ScreenRequest):
         from .worldcover import analyse
         return analyse(request.geojson)
+
+    @app.post("/observations")
+    def observe_parcel(request: ScreenRequest):
+        from .observations import observe
+        return observe(request.geojson)
+
+    @app.post("/climate")
+    def climate_context(request: ScreenRequest):
+        from .climate import rainfall
+        return rainfall(request.geojson)
 
     @app.get("/documents/{filename}", response_class=FileResponse,
              responses={200: {"content": {"application/pdf": {}}}})
