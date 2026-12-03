@@ -1,0 +1,76 @@
+<style>
+#cs-palette-review .cs-sheet{min-height:390px;background:var(--paper);color:var(--ink);font:16px/1.5 "Segoe UI",system-ui,sans-serif;padding:clamp(18px,4%,40px);color-scheme:light}
+#cs-palette-review .cs-head,#cs-palette-review .cs-nav,#cs-palette-review .cs-row{display:flex;gap:12px;align-items:center;flex-wrap:wrap}
+#cs-palette-review .cs-head{justify-content:space-between;padding-bottom:12px;border-bottom:1px solid var(--rule)}
+#cs-palette-review .cs-head strong{font-size:20px;letter-spacing:-.035em}
+#cs-palette-review .cs-nav{font-size:14px;color:var(--muted)}
+#cs-palette-review .cs-here{color:var(--ink);border-bottom:3px solid var(--action)}
+#cs-palette-review h2{font:500 clamp(26px,4vw,38px)/1.15 "Segoe UI",system-ui,sans-serif;letter-spacing:-.035em;color:var(--ink);margin:4px 0 12px}
+#cs-palette-review .cs-meta{display:block;color:var(--muted);font-size:14px;margin:20px 0 0}
+#cs-palette-review .cs-row{justify-content:space-between;gap:10px;align-items:baseline}
+#cs-palette-review .cs-plot{padding:14px 0 6px}
+#cs-palette-review .cs-mark{background:var(--action);height:6px}
+#cs-palette-review .cs-track{background:var(--wash);margin:2px 0 7px}
+#cs-palette-review .cs-row output{font-variant-numeric:tabular-nums}
+#cs-palette-review summary{cursor:pointer;color:var(--action);font-weight:600;width:fit-content}
+#cs-palette-review summary:hover{text-decoration:underline}
+#cs-palette-review summary:focus-visible{outline:3px solid var(--focus);outline-offset:3px}
+#cs-palette-review .cs-body{padding-top:10px}
+#cs-palette-review dl{display:grid;grid-template-columns:repeat(auto-fit,minmax(145px,1fr));gap:6px 12px}
+#cs-palette-review dt{font-size:14px;color:var(--muted)}#cs-palette-review dd{display:flex;align-items:center;gap:5px;margin:0;font:14px/1.5 monospace}
+#cs-palette-review i{display:inline-block;height:13px;width:13px;outline:1px solid var(--rule)}
+#cs-palette-review .cs-primary{padding:7px 12px;background:var(--action);color:var(--surface);border-radius:3px}
+#cs-palette-review .cs-primary:hover{background:var(--hover)}
+#cs-palette-review .cs-accent{display:inline-block;width:30px;height:4px;background:var(--accent);outline:1px solid var(--action);vertical-align:middle;margin-right:8px}
+#cs-palette-review details{margin-top:12px}
+</style>
+<div id="cs-palette-review" class="viz-carousel" aria-label="CarbonScope palette options">
+<section data-variant="Charcoal and silver" aria-label="Charcoal and silver">
+<div class="cs-sheet" style="--paper:#F6F5F0;--wash:#E6E7E3;--surface:#FFFFFC;--ink:#242825;--muted:#50564F;--rule:#777C74;--action:#333B38;--accent:#E7B93F;--hover:#202724;--focus:#805B00;--success:#286544;--warning:#775000;--error:#9A3931;--disabled:#DADDD7">
+<header class="cs-head"><strong>CarbonScope</strong><div class="cs-nav"><span>Overview</span><span class="cs-here">Land check</span><span>Ask questions</span><span>About</span></div></header>
+<span class="cs-meta"><span class="cs-accent" aria-hidden="true"></span>Saved example · Karnataka · ESA WorldCover 2021</span>
+<h2>Cropland mosaic</h2>
+<figure aria-label="Mapped land cover by class, percent of mapped pixel centres" style="margin:0"><figcaption>Land cover · share of mapped pixels (%)</figcaption><div class="cs-plot"><div class="cs-row"><span>Cropland</span><output>69.28%</output></div><div class="cs-track" aria-hidden="true"><div class="cs-mark" style="width:69.28%"></div></div>
+<div class="cs-row"><span>Tree cover</span><output>27.85%</output></div><div class="cs-track" aria-hidden="true"><div class="cs-mark" style="width:27.85%"></div></div>
+<div class="cs-row"><span>Shrubland</span><output>2.73%</output></div><div class="cs-track" aria-hidden="true"><div class="cs-mark" style="width:2.73%"></div></div>
+<div class="cs-row"><span>Grassland</span><output>0.14%</output></div><div class="cs-track" aria-hidden="true"><div class="cs-mark" style="width:0.14%"></div></div></div></figure>
+<details><summary class="cs-primary">Inspect pixel counts</summary><div class="cs-body">14,400 mapped pixels. Cropland 9,977 · Tree cover 4,010 · Shrubland 393 · Grassland 20.</div></details>
+<details><summary>Palette values</summary><dl><div><dt>Primary background</dt><dd><i aria-hidden="true" style="background:#F6F5F0"></i>#F6F5F0</dd></div><div><dt>Secondary background</dt><dd><i aria-hidden="true" style="background:#E6E7E3"></i>#E6E7E3</dd></div><div><dt>Surface</dt><dd><i aria-hidden="true" style="background:#FFFFFC"></i>#FFFFFC</dd></div><div><dt>Primary text</dt><dd><i aria-hidden="true" style="background:#242825"></i>#242825</dd></div><div><dt>Secondary text</dt><dd><i aria-hidden="true" style="background:#50564F"></i>#50564F</dd></div><div><dt>Border</dt><dd><i aria-hidden="true" style="background:#777C74"></i>#777C74</dd></div><div><dt>Primary action</dt><dd><i aria-hidden="true" style="background:#333B38"></i>#333B38</dd></div><div><dt>Accent</dt><dd><i aria-hidden="true" style="background:#E7B93F"></i>#E7B93F</dd></div><div><dt>Hover</dt><dd><i aria-hidden="true" style="background:#202724"></i>#202724</dd></div><div><dt>Focus</dt><dd><i aria-hidden="true" style="background:#805B00"></i>#805B00</dd></div><div><dt>Success</dt><dd><i aria-hidden="true" style="background:#286544"></i>#286544</dd></div><div><dt>Warning</dt><dd><i aria-hidden="true" style="background:#775000"></i>#775000</dd></div><div><dt>Error</dt><dd><i aria-hidden="true" style="background:#9A3931"></i>#9A3931</dd></div><div><dt>Disabled</dt><dd><i aria-hidden="true" style="background:#DADDD7"></i>#DADDD7</dd></div></dl></details>
+</div></section>
+<section data-variant="Brown and cream" aria-label="Brown and cream" hidden>
+<div class="cs-sheet" style="--paper:#F9F3E8;--wash:#EDE3D4;--surface:#FFFBF4;--ink:#352A24;--muted:#62554C;--rule:#84786A;--action:#573D31;--accent:#A7CDE0;--hover:#402C25;--focus:#245E7A;--success:#376548;--warning:#785018;--error:#943B36;--disabled:#DFD7CD">
+<header class="cs-head"><strong>CarbonScope</strong><div class="cs-nav"><span>Overview</span><span class="cs-here">Land check</span><span>Ask questions</span><span>About</span></div></header>
+<span class="cs-meta"><span class="cs-accent" aria-hidden="true"></span>Saved example · Karnataka · ESA WorldCover 2021</span>
+<h2>Cropland mosaic</h2>
+<figure aria-label="Mapped land cover by class, percent of mapped pixel centres" style="margin:0"><figcaption>Land cover · share of mapped pixels (%)</figcaption><div class="cs-plot"><div class="cs-row"><span>Cropland</span><output>69.28%</output></div><div class="cs-track" aria-hidden="true"><div class="cs-mark" style="width:69.28%"></div></div>
+<div class="cs-row"><span>Tree cover</span><output>27.85%</output></div><div class="cs-track" aria-hidden="true"><div class="cs-mark" style="width:27.85%"></div></div>
+<div class="cs-row"><span>Shrubland</span><output>2.73%</output></div><div class="cs-track" aria-hidden="true"><div class="cs-mark" style="width:2.73%"></div></div>
+<div class="cs-row"><span>Grassland</span><output>0.14%</output></div><div class="cs-track" aria-hidden="true"><div class="cs-mark" style="width:0.14%"></div></div></div></figure>
+<details><summary class="cs-primary">Inspect pixel counts</summary><div class="cs-body">14,400 mapped pixels. Cropland 9,977 · Tree cover 4,010 · Shrubland 393 · Grassland 20.</div></details>
+<details><summary>Palette values</summary><dl><div><dt>Primary background</dt><dd><i aria-hidden="true" style="background:#F9F3E8"></i>#F9F3E8</dd></div><div><dt>Secondary background</dt><dd><i aria-hidden="true" style="background:#EDE3D4"></i>#EDE3D4</dd></div><div><dt>Surface</dt><dd><i aria-hidden="true" style="background:#FFFBF4"></i>#FFFBF4</dd></div><div><dt>Primary text</dt><dd><i aria-hidden="true" style="background:#352A24"></i>#352A24</dd></div><div><dt>Secondary text</dt><dd><i aria-hidden="true" style="background:#62554C"></i>#62554C</dd></div><div><dt>Border</dt><dd><i aria-hidden="true" style="background:#84786A"></i>#84786A</dd></div><div><dt>Primary action</dt><dd><i aria-hidden="true" style="background:#573D31"></i>#573D31</dd></div><div><dt>Accent</dt><dd><i aria-hidden="true" style="background:#A7CDE0"></i>#A7CDE0</dd></div><div><dt>Hover</dt><dd><i aria-hidden="true" style="background:#402C25"></i>#402C25</dd></div><div><dt>Focus</dt><dd><i aria-hidden="true" style="background:#245E7A"></i>#245E7A</dd></div><div><dt>Success</dt><dd><i aria-hidden="true" style="background:#376548"></i>#376548</dd></div><div><dt>Warning</dt><dd><i aria-hidden="true" style="background:#785018"></i>#785018</dd></div><div><dt>Error</dt><dd><i aria-hidden="true" style="background:#943B36"></i>#943B36</dd></div><div><dt>Disabled</dt><dd><i aria-hidden="true" style="background:#DFD7CD"></i>#DFD7CD</dd></div></dl></details>
+</div></section>
+<section data-variant="Sage and olive" aria-label="Sage and olive" hidden>
+<div class="cs-sheet" style="--paper:#F6F7EF;--wash:#E2E9DB;--surface:#FCFDF7;--ink:#263126;--muted:#506049;--rule:#72806A;--action:#495938;--accent:#BF4E36;--hover:#36432A;--focus:#86412E;--success:#306542;--warning:#7B5410;--error:#922F36;--disabled:#D9DFD1">
+<header class="cs-head"><strong>CarbonScope</strong><div class="cs-nav"><span>Overview</span><span class="cs-here">Land check</span><span>Ask questions</span><span>About</span></div></header>
+<span class="cs-meta"><span class="cs-accent" aria-hidden="true"></span>Saved example · Karnataka · ESA WorldCover 2021</span>
+<h2>Cropland mosaic</h2>
+<figure aria-label="Mapped land cover by class, percent of mapped pixel centres" style="margin:0"><figcaption>Land cover · share of mapped pixels (%)</figcaption><div class="cs-plot"><div class="cs-row"><span>Cropland</span><output>69.28%</output></div><div class="cs-track" aria-hidden="true"><div class="cs-mark" style="width:69.28%"></div></div>
+<div class="cs-row"><span>Tree cover</span><output>27.85%</output></div><div class="cs-track" aria-hidden="true"><div class="cs-mark" style="width:27.85%"></div></div>
+<div class="cs-row"><span>Shrubland</span><output>2.73%</output></div><div class="cs-track" aria-hidden="true"><div class="cs-mark" style="width:2.73%"></div></div>
+<div class="cs-row"><span>Grassland</span><output>0.14%</output></div><div class="cs-track" aria-hidden="true"><div class="cs-mark" style="width:0.14%"></div></div></div></figure>
+<details><summary class="cs-primary">Inspect pixel counts</summary><div class="cs-body">14,400 mapped pixels. Cropland 9,977 · Tree cover 4,010 · Shrubland 393 · Grassland 20.</div></details>
+<details><summary>Palette values</summary><dl><div><dt>Primary background</dt><dd><i aria-hidden="true" style="background:#F6F7EF"></i>#F6F7EF</dd></div><div><dt>Secondary background</dt><dd><i aria-hidden="true" style="background:#E2E9DB"></i>#E2E9DB</dd></div><div><dt>Surface</dt><dd><i aria-hidden="true" style="background:#FCFDF7"></i>#FCFDF7</dd></div><div><dt>Primary text</dt><dd><i aria-hidden="true" style="background:#263126"></i>#263126</dd></div><div><dt>Secondary text</dt><dd><i aria-hidden="true" style="background:#506049"></i>#506049</dd></div><div><dt>Border</dt><dd><i aria-hidden="true" style="background:#72806A"></i>#72806A</dd></div><div><dt>Primary action</dt><dd><i aria-hidden="true" style="background:#495938"></i>#495938</dd></div><div><dt>Accent</dt><dd><i aria-hidden="true" style="background:#BF4E36"></i>#BF4E36</dd></div><div><dt>Hover</dt><dd><i aria-hidden="true" style="background:#36432A"></i>#36432A</dd></div><div><dt>Focus</dt><dd><i aria-hidden="true" style="background:#86412E"></i>#86412E</dd></div><div><dt>Success</dt><dd><i aria-hidden="true" style="background:#306542"></i>#306542</dd></div><div><dt>Warning</dt><dd><i aria-hidden="true" style="background:#7B5410"></i>#7B5410</dd></div><div><dt>Error</dt><dd><i aria-hidden="true" style="background:#922F36"></i>#922F36</dd></div><div><dt>Disabled</dt><dd><i aria-hidden="true" style="background:#D9DFD1"></i>#D9DFD1</dd></div></dl></details>
+</div></section>
+<section data-variant="Olive and stone" aria-label="Olive and stone" hidden>
+<div class="cs-sheet" style="--paper:#F7F5ED;--wash:#E8E3D7;--surface:#FDFCF6;--ink:#292D25;--muted:#555D4D;--rule:#77806F;--action:#485138;--accent:#386B86;--hover:#333D29;--focus:#285D7B;--success:#326344;--warning:#785117;--error:#963C33;--disabled:#DCDDD2">
+<header class="cs-head"><strong>CarbonScope</strong><div class="cs-nav"><span>Overview</span><span class="cs-here">Land check</span><span>Ask questions</span><span>About</span></div></header>
+<span class="cs-meta"><span class="cs-accent" aria-hidden="true"></span>Saved example · Karnataka · ESA WorldCover 2021</span>
+<h2>Cropland mosaic</h2>
+<figure aria-label="Mapped land cover by class, percent of mapped pixel centres" style="margin:0"><figcaption>Land cover · share of mapped pixels (%)</figcaption><div class="cs-plot"><div class="cs-row"><span>Cropland</span><output>69.28%</output></div><div class="cs-track" aria-hidden="true"><div class="cs-mark" style="width:69.28%"></div></div>
+<div class="cs-row"><span>Tree cover</span><output>27.85%</output></div><div class="cs-track" aria-hidden="true"><div class="cs-mark" style="width:27.85%"></div></div>
+<div class="cs-row"><span>Shrubland</span><output>2.73%</output></div><div class="cs-track" aria-hidden="true"><div class="cs-mark" style="width:2.73%"></div></div>
+<div class="cs-row"><span>Grassland</span><output>0.14%</output></div><div class="cs-track" aria-hidden="true"><div class="cs-mark" style="width:0.14%"></div></div></div></figure>
+<details><summary class="cs-primary">Inspect pixel counts</summary><div class="cs-body">14,400 mapped pixels. Cropland 9,977 · Tree cover 4,010 · Shrubland 393 · Grassland 20.</div></details>
+<details><summary>Palette values</summary><dl><div><dt>Primary background</dt><dd><i aria-hidden="true" style="background:#F7F5ED"></i>#F7F5ED</dd></div><div><dt>Secondary background</dt><dd><i aria-hidden="true" style="background:#E8E3D7"></i>#E8E3D7</dd></div><div><dt>Surface</dt><dd><i aria-hidden="true" style="background:#FDFCF6"></i>#FDFCF6</dd></div><div><dt>Primary text</dt><dd><i aria-hidden="true" style="background:#292D25"></i>#292D25</dd></div><div><dt>Secondary text</dt><dd><i aria-hidden="true" style="background:#555D4D"></i>#555D4D</dd></div><div><dt>Border</dt><dd><i aria-hidden="true" style="background:#77806F"></i>#77806F</dd></div><div><dt>Primary action</dt><dd><i aria-hidden="true" style="background:#485138"></i>#485138</dd></div><div><dt>Accent</dt><dd><i aria-hidden="true" style="background:#386B86"></i>#386B86</dd></div><div><dt>Hover</dt><dd><i aria-hidden="true" style="background:#333D29"></i>#333D29</dd></div><div><dt>Focus</dt><dd><i aria-hidden="true" style="background:#285D7B"></i>#285D7B</dd></div><div><dt>Success</dt><dd><i aria-hidden="true" style="background:#326344"></i>#326344</dd></div><div><dt>Warning</dt><dd><i aria-hidden="true" style="background:#785117"></i>#785117</dd></div><div><dt>Error</dt><dd><i aria-hidden="true" style="background:#963C33"></i>#963C33</dd></div><div><dt>Disabled</dt><dd><i aria-hidden="true" style="background:#DCDDD2"></i>#DCDDD2</dd></div></dl></details>
+</div></section>
+</div>

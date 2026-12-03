@@ -1,6 +1,6 @@
 import React from 'react';
 
-const decisions = {
+export const decisions = {
   verify_trees: [
     'Review existing trees before applying',
     'The 2021 map indicates substantial existing tree cover. To make a case for new planting, you need to show what would happen here without the project and what additional benefit the project would deliver.',
@@ -20,7 +20,7 @@ const decisions = {
     'orange', 3
   ],
   check_farming: [
-    'Potential candidate for further assessment',
+    'Proceed to a field feasibility assessment',
     'The parcel appears predominantly cultivated. A forestry project would need to account for the existing agricultural use and what the proposed planting would change.',
     'Map the fields you intend to plant, document current farming and any displacement, and check wetland status, soils and planting plans before submitting.',
     'green', 4
@@ -32,7 +32,7 @@ const decisions = {
     'orange', 3
   ],
   explore_planting: [
-    'Potential candidate for further assessment',
+    'Proceed to a field feasibility assessment',
     'The historical map shows no major water or existing-tree flag under the pilot thresholds. Current conditions and the proposed project still need review.',
     'Confirm non-wetland status on site and document current vegetation, soil disturbance, the planting plan and the expected benefit over the baseline.',
     'green', 3
